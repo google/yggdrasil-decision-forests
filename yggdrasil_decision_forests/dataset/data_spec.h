@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -280,6 +281,8 @@ UniqueCountsFromSortedValues(absl::Span<const float> sorted_values) {
 float FlushSubnormalBoundary(float boundary);
 
 // Converts a numerical value into a discretized numerical value.
+DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
+    absl::Span<const float> boundaries, float value);
 DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
     const proto::Column& col_spec, float value);
 

@@ -15,9 +15,12 @@
 
 #include "yggdrasil_decision_forests/dataset/data_spec.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -593,6 +596,60 @@ TEST(DataSpec, NumericalToDiscretizedNumerical) {
   EXPECT_EQ(NumericalToDiscretizedNumerical(col, 29.f), 2);
   EXPECT_EQ(NumericalToDiscretizedNumerical(col, 30.f), 3);
   EXPECT_EQ(NumericalToDiscretizedNumerical(col, 31.f), 3);
+
+  // Span overload matches, including empty boundaries and NaN.
+  const std::vector<float> bounds = {10.f, 20.f, 30.f};
+  EXPECT_EQ(NumericalToDiscretizedNumerical(bounds, 9.f), 0);
+  EXPECT_EQ(NumericalToDiscretizedNumerical(bounds, 10.f), 1);
+  EXPECT_EQ(NumericalToDiscretizedNumerical(bounds, 30.f), 3);
+  EXPECT_EQ(NumericalToDiscretizedNumerical(
+                bounds, std::numeric_limits<float>::quiet_NaN()),
+            kDiscretizedNumericalMissingValue);
+  const std::vector<float> empty_bounds;
+  EXPECT_EQ(NumericalToDiscretizedNumerical(empty_bounds, 5.f), 0);
+  EXPECT_EQ(NumericalToDiscretizedNumerical(
+                empty_bounds, std::numeric_limits<float>::quiet_NaN()),
+            kDiscretizedNumericalMissingValue);
+}
+
+TEST(DataSpec, NumericalToDiscretizedNumericalMatchesUpperBound) {
+  const auto check_against_upper_bound = [](const std::vector<float>& bounds,
+                                            float value) {
+    const auto expected = static_cast<DiscretizedNumericalIndex>(
+        std::distance(bounds.begin(),
+                      std::upper_bound(bounds.begin(), bounds.end(), value)));
+    EXPECT_EQ(NumericalToDiscretizedNumerical(bounds, value), expected)
+        << "size=" << bounds.size() << " value=" << value;
+  };
+
+  for (const size_t size :
+       {size_t{0}, size_t{1}, size_t{2}, size_t{3}, size_t{4}, size_t{5},
+        size_t{7}, size_t{8}, size_t{9}, size_t{15}, size_t{16}, size_t{17},
+        size_t{254}, size_t{255}, size_t{256}}) {
+    std::vector<float> bounds(size);
+    for (size_t i = 0; i < size; ++i) {
+      bounds[i] = static_cast<float>(i) * 2.f - 4.f;
+    }
+    check_against_upper_bound(bounds, -std::numeric_limits<float>::infinity());
+    check_against_upper_bound(bounds, std::numeric_limits<float>::infinity());
+    check_against_upper_bound(bounds, -0.f);
+    check_against_upper_bound(bounds, 0.f);
+    check_against_upper_bound(bounds, -10.f);
+    for (const float b : bounds) {
+      check_against_upper_bound(bounds, b - 0.5f);
+      check_against_upper_bound(bounds, b);
+      check_against_upper_bound(bounds, b + 0.5f);
+    }
+    EXPECT_EQ(NumericalToDiscretizedNumerical(
+                  bounds, std::numeric_limits<float>::quiet_NaN()),
+              kDiscretizedNumericalMissingValue);
+  }
+
+  // Duplicate boundaries.
+  const std::vector<float> dup_bounds = {1.f, 1.f, 2.f, 2.f, 2.f, 3.f};
+  for (const float v : {0.5f, 1.f, 1.5f, 2.f, 2.5f, 3.f, 3.5f}) {
+    check_against_upper_bound(dup_bounds, v);
+  }
 }
 
 TEST(Dataset, GenDiscretizedBoundaries) {
@@ -814,6 +871,34 @@ TEST(Dataset, GenDiscretizedBoundariesSubnormalDeduplication) {
       GenDiscretizedBoundaries({{-1.f, 1}, {1.f, 1}},
                                /*maximum_num_bins=*/10,
                                /*min_obs_in_bins=*/1, {Limits::min() / 2.f})
+          .value(),
+      ElementsAre(0.f, Limits::min()));
+}
+
+// Adding a special value whose bucket swallows every existing boundary must not
+// dereference an empty boundaries vector.
+TEST(Dataset, GenDiscretizedBoundariesSpecialValueErasesAllExistingBoundaries) {
+  using Limits = std::numeric_limits<float>;
+  // Initial boundary is MidThreshold(-1, 1) = 0, which AddBucket(0) erases.
+  EXPECT_THAT(GenDiscretizedBoundaries({{-1.f, 3}, {1.f, 3}},
+                                       /*maximum_num_bins=*/10,
+                                       /*min_obs_in_bins=*/3, {0.f})
+                  .value(),
+              ElementsAre(0.f, Limits::min()));
+
+  // Duplicate 0 special value erases both boundaries created by the first 0.
+  EXPECT_THAT(GenDiscretizedBoundaries({{0.f, 3}}, /*maximum_num_bins=*/10,
+                                       /*min_obs_in_bins=*/3, {0.f, 0.f})
+                  .value(),
+              ElementsAre(0.f, Limits::min()));
+
+  // Subnormal special value denorm_min has bucket [0, FLT_MIN], which erases
+  // both boundaries of 0.
+  EXPECT_THAT(
+      GenDiscretizedBoundaries({{Limits::denorm_min(), 1}},
+                               /*maximum_num_bins=*/10,
+                               /*min_obs_in_bins=*/3,
+                               {0.f, Limits::denorm_min()})
           .value(),
       ElementsAre(0.f, Limits::min()));
 }

@@ -51,7 +51,8 @@ class ABSL_ATTRIBUTE_VIEW StridedSpan {
       : StridedSpan(values.data(), values.size(), /*item_stride=*/1) {}
 
   template <typename LazyT = T,
-            typename = std::enable_if_t<!std::is_const_v<LazyT>>>
+            typename = std::enable_if_t<std::is_same_v<LazyT, T> &&
+                                        !std::is_const_v<LazyT>>>
   // NOLINTNEXTLINE(google-explicit-constructor)
   constexpr StridedSpan(absl::Span<LazyT> values) noexcept
       : StridedSpan(values.data(), values.size(), /*item_stride=*/1) {}

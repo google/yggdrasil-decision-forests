@@ -86,18 +86,18 @@ void AddBucket(const float value, std::vector<float>* boundaries) {
   const float upper_bound =
       FlushSubnormalBoundary(std::nextafter(value, value + 1.f));
 
-  if (boundaries->empty()) {
-    boundaries->push_back(lower_bound);
-    boundaries->push_back(upper_bound);
-    return;
-  }
-
   boundaries->erase(std::remove_if(boundaries->begin(), boundaries->end(),
                                    [lower_bound, upper_bound](const float v) {
                                      return v >= lower_bound &&
                                             v <= upper_bound;
                                    }),
                     boundaries->end());
+
+  if (boundaries->empty()) {
+    boundaries->push_back(lower_bound);
+    boundaries->push_back(upper_bound);
+    return;
+  }
 
   const float min_value =
       *std::min_element(boundaries->begin(), boundaries->end());
@@ -1053,17 +1053,34 @@ absl::StatusOr<float> DiscretizedNumericalToNumerical(
 }
 
 DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
-    const proto::Column& col_spec, const float value) {
+    absl::Span<const float> boundaries, const float value) {
   if (ABSL_PREDICT_FALSE(std::isnan(value))) {
     return kDiscretizedNumericalMissingValue;
   }
-  const auto& boundaries = col_spec.discretized_numerical().boundaries();
-  const auto it = std::upper_bound(boundaries.begin(), boundaries.end(), value);
-  DiscretizedNumericalIndex discretized_value =
-      std::distance(boundaries.begin(), it);
-  DCHECK_GE(discretized_value, 0);
+  if (ABSL_PREDICT_FALSE(boundaries.empty())) {
+    return 0;
+  }
+  DCHECK_LT(boundaries.size(), kDiscretizedNumericalMissingValue);
+  // Branchless binary search (equivalent to std::upper_bound) to avoid branch
+  // mispredictions on unsorted inputs.
+  const float* base = boundaries.data();
+  size_t n = boundaries.size();
+  while (n > 1) {
+    const size_t half = n / 2;
+    base = (base[half] <= value) ? base + half : base;
+    n -= half;
+  }
+  const DiscretizedNumericalIndex discretized_value =
+      static_cast<DiscretizedNumericalIndex>((base - boundaries.data()) +
+                                             (*base <= value));
   DCHECK_LT(discretized_value, boundaries.size() + 1);
   return discretized_value;
+}
+
+DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
+    const proto::Column& col_spec, const float value) {
+  return NumericalToDiscretizedNumerical(
+      col_spec.discretized_numerical().boundaries(), value);
 }
 
 std::string EscapeTrainingConfigFeatureName(absl::string_view feature_name) {
