@@ -29,6 +29,7 @@
 #include "absl/strings/str_cat.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset.h"
 #include "yggdrasil_decision_forests/model/abstract_model.pb.h"
 #include "yggdrasil_decision_forests/model/decision_tree/decision_tree.h"
@@ -911,15 +912,35 @@ TEST(GetBinsForOneAttribute, NumericalLog) {
 }
 
 TEST(SortedUniqueCounts, Basic) {
-  EXPECT_EQ((std::vector<std::pair<float, int>>{}),
-            internal::SortedUniqueCounts({}));
-  EXPECT_EQ((std::vector<std::pair<float, int>>{{1, 1}}),
-            internal::SortedUniqueCounts({1}));
-  EXPECT_EQ((std::vector<std::pair<float, int>>{{1, 3}, {2, 2}, {5, 1}}),
-            internal::SortedUniqueCounts({1, 2, 5, 1, 1, 2}));
-  const auto nan = std::numeric_limits<float>::quiet_NaN();
-  EXPECT_EQ((std::vector<std::pair<float, int>>{{1, 2}, {2, 1}, {5, 1}}),
-            internal::SortedUniqueCounts({1, nan, 5, nan, 1, 2}));
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res, internal::SortedUniqueCounts({}));
+    EXPECT_EQ((std::vector<std::pair<float, dataset::SignedExampleIdx>>{}),
+              res);
+  }
+
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res, internal::SortedUniqueCounts({1}));
+    EXPECT_EQ(
+        (std::vector<std::pair<float, dataset::SignedExampleIdx>>{{1, 1}}),
+        res);
+  }
+
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res,
+                         internal::SortedUniqueCounts({1, 2, 5, 1, 1, 2}));
+    EXPECT_EQ((std::vector<std::pair<float, dataset::SignedExampleIdx>>{
+                  {1, 3}, {2, 2}, {5, 1}}),
+              res);
+  }
+
+  {
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    ASSERT_OK_AND_ASSIGN(const auto res,
+                         internal::SortedUniqueCounts({1, nan, 5, nan, 1, 2}));
+    EXPECT_EQ((std::vector<std::pair<float, dataset::SignedExampleIdx>>{
+                  {1, 2}, {2, 1}, {5, 1}}),
+              res);
+  }
 }
 
 TEST_F(PartialDependencePlotTest, InitializeCEPSetClassification) {

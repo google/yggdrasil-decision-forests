@@ -40,6 +40,7 @@
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
 #include "yggdrasil_decision_forests/utils/math.h"
+#include "yggdrasil_decision_forests/utils/status_macros.h"
 
 namespace yggdrasil_decision_forests {
 namespace model {
@@ -179,26 +180,14 @@ ExtractDiscretizedBoundariesWithoutDownsampling(
 absl::StatusOr<std::vector<float>> ExtractDiscretizedBoundariesWithDownsampling(
     const std::vector<std::pair<float, model::SignedExampleIdx>>&
         value_and_example_idxs,
-    int64_t num_unique_values, int64_t num_discretized_values) {
+    int64_t num_discretized_values) {
   // Gather the unique values and observation count.
-  std::vector<std::pair<float, int>> unique_values_and_counts;
-  unique_values_and_counts.reserve(num_unique_values);
-
-  int current_count = 0;
-  float current_value = std::numeric_limits<float>::quiet_NaN();
-  for (const auto& value_and_example_idx : value_and_example_idxs) {
-    if (value_and_example_idx.first != current_value) {
-      unique_values_and_counts.push_back(
-          {value_and_example_idx.first, current_count});
-      current_value = value_and_example_idx.first;
-      current_count = 0;
-    }
-    current_count++;
-  }
-  if (current_count > 0) {
-    unique_values_and_counts.push_back({current_value, current_count});
-  }
-
+  ASSIGN_OR_RETURN(
+      const auto unique_values_and_counts,
+      dataset::UniqueCountsFromSortedValues(
+          value_and_example_idxs, [](const auto& value_and_example_idx) {
+            return value_and_example_idx.first;
+          }));
   return dataset::GenDiscretizedBoundaries(unique_values_and_counts,
                                            num_discretized_values, 1, {});
 }

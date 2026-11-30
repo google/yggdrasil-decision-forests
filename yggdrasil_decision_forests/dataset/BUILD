@@ -59,6 +59,7 @@ cc_library_ydf(
     deps = [
         ":data_spec_cc_proto",
         ":example_cc_proto",
+        ":types",
         "//yggdrasil_decision_forests/utils:hash",
         "//yggdrasil_decision_forests/utils:logging",
         "//yggdrasil_decision_forests/utils:math",
@@ -271,6 +272,7 @@ cc_library_ydf(
         ":data_spec_cc_proto",
         ":formats",
         ":formats_cc_proto",
+        ":types",
         "//yggdrasil_decision_forests/utils:accurate_sum",
         "//yggdrasil_decision_forests/utils:concurrency",
         "//yggdrasil_decision_forests/utils:logging",
@@ -458,6 +460,7 @@ cc_test(
         ":data_spec_cc_proto",
         ":data_spec_inference",
         ":example_cc_proto",
+        ":types",
         #"@com_google_googletest//:gtest_main", # When fixed
         "@com_google_googletest//:gtest_main",
         "@com_google_absl//absl/log",

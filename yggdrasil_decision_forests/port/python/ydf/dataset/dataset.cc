@@ -116,8 +116,11 @@ absl::Status SetAndCheckNumRowsAndFillMissing(dataset::VerticalDataset& self,
 // column. The name set in `column` is used in the error messages.
 absl::Status CollectNumericalColumnStatistics(
     const StridedSpanFloat values, dataset::proto::Column* column,
-    absl::flat_hash_map<float, int>* unique_counts) {
+    absl::flat_hash_map<float, dataset::SignedExampleIdx>* unique_counts) {
   DCHECK(column->has_name());
+  if (unique_counts != nullptr) {
+    RETURN_IF_ERROR(dataset::CheckNumExamples(values.size()));
+  }
 
   size_t num_valid_values = 0;
   double sum_values = 0;
@@ -201,13 +204,14 @@ absl::StatusOr<dataset::proto::Column> CreateDiscretizedNumericalColumnSpec(
   column.mutable_discretized_numerical()->set_min_obs_in_bins(
       column.discretized_numerical().min_obs_in_bins());
 
-  absl::flat_hash_map<float, int> unique_counts;
+  absl::flat_hash_map<float, dataset::SignedExampleIdx> unique_counts;
   RETURN_IF_ERROR(
       CollectNumericalColumnStatistics(values, &column, &unique_counts));
   column.mutable_discretized_numerical()->set_original_num_unique_values(
       unique_counts.size());
 
-  std::vector<std::pair<float, int>> sorted_values_and_counts;
+  std::vector<std::pair<float, dataset::SignedExampleIdx>>
+      sorted_values_and_counts;
   sorted_values_and_counts.reserve(unique_counts.size());
   for (const auto& item : unique_counts) {
     sorted_values_and_counts.emplace_back(item);

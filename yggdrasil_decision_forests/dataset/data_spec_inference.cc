@@ -41,6 +41,7 @@
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/formats.h"
 #include "yggdrasil_decision_forests/dataset/formats.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/utils/accurate_sum.h"
 #include "yggdrasil_decision_forests/utils/concurrency.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
@@ -226,7 +227,7 @@ absl::Status UpdateComputeSpecNumericalVectorSequenceWithArrayArrayNumerical(
 absl::Status FinalizeComputeSpecDiscretizedNumerical(
     const proto::DataSpecificationAccumulator::Column& accumulator,
     proto::Column* column) {
-  std::vector<std::pair<float, int>> unique_values_and_counts;
+  std::vector<std::pair<float, SignedExampleIdx>> unique_values_and_counts;
   unique_values_and_counts.reserve(accumulator.discretized_numerical_size());
   for (const auto& item : accumulator.discretized_numerical()) {
     unique_values_and_counts.emplace_back(

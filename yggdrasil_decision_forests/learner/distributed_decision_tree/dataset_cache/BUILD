@@ -133,6 +133,7 @@ cc_library_ydf(
         "//yggdrasil_decision_forests/utils:filesystem",
         "//yggdrasil_decision_forests/utils:logging",
         "//yggdrasil_decision_forests/utils:math",
+        "//yggdrasil_decision_forests/utils:status_macros",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
         "@com_google_absl//absl/numeric:bits",
@@ -222,8 +223,8 @@ cc_test(
     srcs = ["dataset_cache_common_test.cc"],
     deps = [
         ":dataset_cache_common",
+        "//yggdrasil_decision_forests/dataset:types",
         "//yggdrasil_decision_forests/utils:logging",
-        "//yggdrasil_decision_forests/utils:test",
         "@com_google_googletest//:gtest_main",
     ],
 )

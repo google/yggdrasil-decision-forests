@@ -31,6 +31,7 @@
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/data_spec_inference.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
 #include "yggdrasil_decision_forests/utils/test.h"
@@ -595,12 +596,12 @@ TEST(DataSpec, NumericalToDiscretizedNumerical) {
 }
 
 TEST(Dataset, GenDiscretizedBoundaries) {
-  std::vector<std::pair<float, int>> interval_1_5;
+  std::vector<std::pair<float, SignedExampleIdx>> interval_1_5;
   for (int i = 1; i <= 5; i++) {
     interval_1_5.emplace_back(i, 1);
   }
 
-  std::vector<std::pair<float, int>> interval_1_100;
+  std::vector<std::pair<float, SignedExampleIdx>> interval_1_100;
   for (int i = 1; i <= 100; i++) {
     interval_1_100.emplace_back(i, 1);
   }
@@ -650,7 +651,7 @@ TEST(Dataset, GenDiscretizedBoundaries) {
 }
 
 TEST(Dataset, GenDiscretizedBoundariesCornerCases) {
-  std::vector<std::pair<float, int>> interval_1_5;
+  std::vector<std::pair<float, SignedExampleIdx>> interval_1_5;
   for (int i = 1; i <= 5; i++) {
     interval_1_5.emplace_back(i, 1);
   }
@@ -688,7 +689,7 @@ TEST(Dataset, GenDiscretizedBoundariesCornerCases) {
 
 TEST(Dataset, GenDiscretizedBoundariesSmallMaximumNumBins) {
   using Limits = std::numeric_limits<float>;
-  std::vector<std::pair<float, int>> candidates;
+  std::vector<std::pair<float, SignedExampleIdx>> candidates;
   for (int i = -100000; i < 100000; i++) {
     candidates.emplace_back(i, 1);
   }
@@ -705,12 +706,12 @@ TEST(Dataset, GenDiscretizedBoundariesSmallMaximumNumBins) {
 
 TEST(Dataset, GenDiscretizedBoundariesWithSpecialValues) {
   using Limits = std::numeric_limits<float>;
-  std::vector<std::pair<float, int>> interval_1_5;
+  std::vector<std::pair<float, SignedExampleIdx>> interval_1_5;
   for (int i = 1; i <= 5; i++) {
     interval_1_5.emplace_back(i, 1);
   }
 
-  std::vector<std::pair<float, int>> interval_1_100;
+  std::vector<std::pair<float, SignedExampleIdx>> interval_1_100;
   for (int i = 1; i <= 100; i++) {
     interval_1_100.emplace_back(i, 1);
   }
@@ -764,7 +765,7 @@ TEST(Dataset, FlushSubnormalBoundary) {
 // (see "FlushSubnormalBoundary").
 TEST(Dataset, GenDiscretizedBoundariesSpecialValueZeroIsNotSubnormal) {
   using Limits = std::numeric_limits<float>;
-  const std::vector<std::pair<float, int>> candidates = {
+  const std::vector<std::pair<float, SignedExampleIdx>> candidates = {
       {-2.f, 1}, {-1.f, 1}, {0.f, 1}, {1.f, 1}, {2.f, 1}};
   const auto boundaries =
       GenDiscretizedBoundaries(candidates, /*maximum_num_bins=*/10,
@@ -800,7 +801,7 @@ TEST(Dataset, GenDiscretizedBoundariesSubnormalDeduplication) {
   // The mid threshold of the first two candidates is a negative subnormal, and
   // is flushed to 0 (which is also the lower boundary of the bin of 0).
   const float tiny_negative = -Limits::min();
-  const std::vector<std::pair<float, int>> candidates = {
+  const std::vector<std::pair<float, SignedExampleIdx>> candidates = {
       {tiny_negative, 1}, {Limits::denorm_min(), 1}, {1.f, 1}};
   EXPECT_THAT(GenDiscretizedBoundaries(candidates, /*maximum_num_bins=*/10,
                                        /*min_obs_in_bins=*/1, {0.f})
@@ -824,24 +825,26 @@ TEST(Dataset, GenDiscretizedBoundariesFloatCornerCases) {
   const float a = 1.f;
   const float a_next = std::nextafter(a, 2.f);
 
-  const auto check = [](const std::vector<std::pair<float, int>>& candidates,
-                        const int maximum_num_bins) {
-    SCOPED_TRACE(maximum_num_bins);
-    const auto boundaries =
-        GenDiscretizedBoundaries(candidates, maximum_num_bins,
-                                 /*min_obs_in_bins=*/1, /*special_values=*/{})
-            .value();
-    ASSERT_FALSE(boundaries.empty());
-    proto::Column col;
-    col.set_type(proto::ColumnType::DISCRETIZED_NUMERICAL);
-    for (const float boundary : boundaries) {
-      EXPECT_TRUE(std::isfinite(boundary));
-      col.mutable_discretized_numerical()->add_boundaries(boundary);
-    }
-    // The first two candidates are in different bins.
-    EXPECT_EQ(NumericalToDiscretizedNumerical(col, candidates[0].first), 0);
-    EXPECT_EQ(NumericalToDiscretizedNumerical(col, candidates[1].first), 1);
-  };
+  const auto check =
+      [](const std::vector<std::pair<float, SignedExampleIdx>>& candidates,
+         const int maximum_num_bins) {
+        SCOPED_TRACE(maximum_num_bins);
+        const auto boundaries =
+            GenDiscretizedBoundaries(candidates, maximum_num_bins,
+                                     /*min_obs_in_bins=*/1,
+                                     /*special_values=*/{})
+                .value();
+        ASSERT_FALSE(boundaries.empty());
+        proto::Column col;
+        col.set_type(proto::ColumnType::DISCRETIZED_NUMERICAL);
+        for (const float boundary : boundaries) {
+          EXPECT_TRUE(std::isfinite(boundary));
+          col.mutable_discretized_numerical()->add_boundaries(boundary);
+        }
+        // The first two candidates are in different bins.
+        EXPECT_EQ(NumericalToDiscretizedNumerical(col, candidates[0].first), 0);
+        EXPECT_EQ(NumericalToDiscretizedNumerical(col, candidates[1].first), 1);
+      };
 
   // Lossless discretization (i.e. more bins than candidates).
   check({{a, 1}, {a_next, 1}, {2.f, 1}}, /*maximum_num_bins=*/10);
@@ -852,6 +855,109 @@ TEST(Dataset, GenDiscretizedBoundariesFloatCornerCases) {
   // Lossy discretization (i.e. less bins than candidates).
   check({{a, 1}, {a_next, 1}, {2.f, 1}}, /*maximum_num_bins=*/2);
   check({{2e38f, 1}, {2.5e38f, 1}, {Limits::max(), 1}}, /*maximum_num_bins=*/2);
+}
+
+// The total count is smaller than "min_obs_in_bins", and the special values
+// consume the bin budget. Only the special values get boundaries.
+TEST(Dataset, GenDiscretizedBoundariesFewObservations) {
+  using Limits = std::numeric_limits<float>;
+  EXPECT_THAT(GenDiscretizedBoundaries({{-1.f, 1}, {1.f, 1}},
+                                       /*maximum_num_bins=*/4,
+                                       /*min_obs_in_bins=*/3, {0.f, 0.5f})
+                  .value(),
+              ElementsAre(0.f, Limits::min(), std::nextafter(0.5f, 0.f)));
+
+  // Effective maximum_num_bins is clamped to sum_counts / min_obs_in_bins = 2
+  // (at most 1 boundary).
+  EXPECT_THAT(GenDiscretizedBoundaries(
+                  {{1.f, 7}, {2.f, 20}, {3.f, 1}, {4.f, 1}, {5.f, 1}},
+                  /*maximum_num_bins=*/4,
+                  /*min_obs_in_bins=*/15, {})
+                  .value(),
+              ElementsAre(1.5f));
+
+  // Zero total observations produces no boundaries.
+  EXPECT_THAT(GenDiscretizedBoundaries({{1.f, 0}, {2.f, 0}, {3.f, 0}},
+                                       /*maximum_num_bins=*/2,
+                                       /*min_obs_in_bins=*/1, {})
+                  .value(),
+              ElementsAre());
+}
+
+TEST(Dataset, GenDiscretizedBoundariesInvalidInputs) {
+  // Out-of-range int64_t maximum_num_bins must not truncate to a valid int.
+  EXPECT_THAT(GenDiscretizedBoundaries({{1.f, 1}, {2.f, 1}},
+                                       /*maximum_num_bins=*/(int64_t{1} << 32) +
+                                           10,
+                                       /*min_obs_in_bins=*/1, {})
+                  .status(),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  // Negative candidate counts are rejected.
+  EXPECT_THAT(GenDiscretizedBoundaries({{1.f, -1}, {2.f, 5}},
+                                       /*maximum_num_bins=*/2,
+                                       /*min_obs_in_bins=*/1, {})
+                  .status(),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+#if defined(YGGDRASIL_EXAMPLE_IDX_64_BITS)
+  // Overflowing sum of candidate counts is rejected.
+  EXPECT_THAT(
+      GenDiscretizedBoundaries(
+          {{1.f, std::numeric_limits<SignedExampleIdx>::max()}, {2.f, 1}},
+          /*maximum_num_bins=*/2,
+          /*min_obs_in_bins=*/1, {})
+          .status(),
+      StatusIs(absl::StatusCode::kInvalidArgument));
+#endif
+}
+
+TEST(Dataset, GenDiscretizedBoundariesLargeCounts) {
+#if defined(YGGDRASIL_EXAMPLE_IDX_64_BITS)
+  const SignedExampleIdx large = SignedExampleIdx{1} << 40;
+#else
+  // Even in 32-bit mode, sum_counts exceeds int32_t max without overflowing.
+  const SignedExampleIdx large = std::numeric_limits<int32_t>::max();
+#endif
+  EXPECT_THAT(GenDiscretizedBoundaries({{1.f, large}, {2.f, large}, {3.f, 1}},
+                                       /*maximum_num_bins=*/2,
+                                       /*min_obs_in_bins=*/1, {})
+                  .value(),
+              ElementsAre(1.5f));
+}
+
+TEST(Dataset, UniqueCountsFromSortedValues) {
+  using Counts = std::vector<std::pair<float, SignedExampleIdx>>;
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res,
+                         UniqueCountsFromSortedValues(std::vector<float>{}));
+    EXPECT_EQ(res, Counts{});
+  }
+
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res,
+                         UniqueCountsFromSortedValues(std::vector<float>{1.f}));
+    EXPECT_EQ(res, (Counts{{1.f, 1}}));
+  }
+
+  {
+    ASSERT_OK_AND_ASSIGN(const auto res,
+                         UniqueCountsFromSortedValues(
+                             std::vector<float>{1.f, 1.f, 2.f, 5.f, 5.f}));
+    EXPECT_EQ(res, (Counts{{1.f, 2}, {2.f, 1}, {5.f, 2}}));
+  }
+
+  {
+    // With a projection.
+    const std::vector<std::pair<float, int>> values_and_idxs = {
+        {10.f, 0}, {11.f, 1}, {11.f, 2}, {12.f, 3}, {12.f, 4}, {13.f, 5}};
+    ASSERT_OK_AND_ASSIGN(
+        const auto res,
+        UniqueCountsFromSortedValues(
+            values_and_idxs,
+            [](const std::pair<float, int>& item) { return item.first; }));
+    EXPECT_EQ(res, (Counts{{10.f, 1}, {11.f, 2}, {12.f, 2}, {13.f, 1}}));
+  }
 }
 
 TEST(Dataset, BuildColIdxToFeatureLabelIdx) {

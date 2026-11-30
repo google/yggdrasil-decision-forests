@@ -547,7 +547,7 @@ absl::Status CreateDatasetCacheWorker::ExportSortedDiscretizedNumericalColumn(
   } else {
     ASSIGN_OR_RETURN(
         boundaries, ExtractDiscretizedBoundariesWithDownsampling(
-                        value_and_example_idxs, num_unique_values,
+                        value_and_example_idxs,
                         request.max_unique_values_for_discretized_numerical()));
   }
 

@@ -33,6 +33,7 @@
 #include "yggdrasil_decision_forests/dataset/data_spec.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset.h"
 #include "yggdrasil_decision_forests/dataset/weight.h"
 #include "yggdrasil_decision_forests/model/abstract_model.h"
@@ -618,49 +619,14 @@ absl::StatusOr<std::vector<std::vector<int>>> GenerateAttributesCombinations(
 
 namespace internal {
 
-std::vector<std::pair<float, int>> SortedUniqueCounts(
-    std::vector<float> values) {
-  if (values.empty()) {
-    return {};
-  }
-  std::sort(values.begin(), values.end(), [](const float a, const float b) {
-    const bool nan_a = !(a == a);
-    const bool nan_b = !(b == b);
-
-    if (nan_b) {
-      // Sort the nans at the top of the list.
-      return !nan_a;
-    }
-
-    if (nan_a) {
-      // Ensure there is no operations on nans.
-      return false;
-    }
-
-    return a < b;
-  });
-  std::vector<std::pair<float, int>> result;
-
-  float cur_value = 0;
-  int cur_num = 0;
-
-  for (const auto value : values) {
-    if (std::isnan(value)) {
-      continue;
-    }
-    if (value != cur_value) {
-      if (cur_num > 0) {
-        result.push_back({cur_value, cur_num});
-      }
-      cur_value = value;
-      cur_num = 0;
-    }
-    cur_num++;
-  }
-  if (cur_num > 0) {
-    result.push_back({cur_value, cur_num});
-  }
-  return result;
+absl::StatusOr<std::vector<std::pair<float, dataset::SignedExampleIdx>>>
+SortedUniqueCounts(std::vector<float> values) {
+  values.erase(
+      std::remove_if(values.begin(), values.end(),
+                     [](const float value) { return std::isnan(value); }),
+      values.end());
+  std::sort(values.begin(), values.end());
+  return dataset::UniqueCountsFromSortedValues(values);
 }
 
 absl::StatusOr<int> ExampleToBinIndex(
@@ -692,8 +658,8 @@ absl::StatusOr<BinsDefinition> GetBinsForOneAttribute(
         dataset.ColumnWithCastWithStatus<
             dataset::VerticalDataset::NumericalColumn>(attribute_idx));
 
-    auto unique_values_and_counts_vector =
-        SortedUniqueCounts(column_data->values());
+    ASSIGN_OR_RETURN(auto unique_values_and_counts_vector,
+                     SortedUniqueCounts(column_data->values()));
 
     ASSIGN_OR_RETURN(auto bounds,
                      dataset::GenDiscretizedBoundaries(

@@ -182,11 +182,12 @@ ExtractDiscretizedBoundariesWithoutDownsampling(
 // quantiles (with some improvement in case a given value speads over multiple
 // quantiles).
 //
-// "value_and_example_idxs" needs to be sorted according to the float value.
+// "value_and_example_idxs" needs to be sorted according to the float value and
+// should not contain NaNs.
 absl::StatusOr<std::vector<float>> ExtractDiscretizedBoundariesWithDownsampling(
     const std::vector<std::pair<float, model::SignedExampleIdx>>&
         value_and_example_idxs,
-    int64_t num_unique_values, int64_t num_discretized_values);
+    int64_t num_discretized_values);
 
 }  // namespace dataset_cache
 }  // namespace distributed_decision_tree

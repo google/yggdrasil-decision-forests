@@ -26,12 +26,14 @@
 #define YGGDRASIL_DECISION_FORESTS_UTILS_PARTIAL_DEPENDENCE_PLOT_H_
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset.h"
 #include "yggdrasil_decision_forests/model/abstract_model.h"
 #include "yggdrasil_decision_forests/model/abstract_model.pb.h"
@@ -137,8 +139,8 @@ absl::StatusOr<BinsDefinition> GetBinsForOneAttribute(
 
 // Computes a sorted list of unique values (and counts) in "values". NaN values
 // in "values" are ignored.
-std::vector<std::pair<float, int>> SortedUniqueCounts(
-    std::vector<float> values);
+absl::StatusOr<std::vector<std::pair<float, dataset::SignedExampleIdx>>>
+SortedUniqueCounts(std::vector<float> values);
 
 }  // namespace internal
 

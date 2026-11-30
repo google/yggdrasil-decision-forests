@@ -20,6 +20,7 @@
 
 #include <stdint.h>
 
+#include <cmath>
 #include <limits>
 #include <string>
 #include <utility>
@@ -31,7 +32,10 @@
 #include "absl/types/span.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/utils/hash.h"
+#include "yggdrasil_decision_forests/utils/logging.h"
+#include "yggdrasil_decision_forests/utils/status_macros.h"
 
 namespace yggdrasil_decision_forests {
 namespace dataset {
@@ -231,8 +235,38 @@ absl::StatusOr<float> DiscretizedNumericalToNumerical(
 // The returned boundaries are never subnormal (see "FlushSubnormalBoundary"),
 // so subnormal candidates may share a bin with 0 or FLT_MIN.
 absl::StatusOr<std::vector<float>> GenDiscretizedBoundaries(
-    const std::vector<std::pair<float, int>>& candidates, int maximum_num_bins,
-    int min_obs_in_bins, const std::vector<float>& special_values);
+    absl::Span<const std::pair<float, SignedExampleIdx>> candidates,
+    int64_t maximum_num_bins, int64_t min_obs_in_bins,
+    absl::Span<const float> special_values);
+
+// Computes the unique values and their number of occurrences in
+// "sorted_items". "get_value" extracts the float value of an item. The values
+// should be sorted in increasing order and should not contain NaNs. Values
+// comparing equal (e.g. -0.f and 0.f) are merged.
+template <typename Range, typename GetValue>
+absl::StatusOr<std::vector<std::pair<float, SignedExampleIdx>>>
+UniqueCountsFromSortedValues(const Range& sorted_items, GetValue get_value) {
+  std::vector<std::pair<float, SignedExampleIdx>> unique_counts;
+  for (const auto& item : sorted_items) {
+    const float value = get_value(item);
+    DCHECK(!std::isnan(value));
+    if (!unique_counts.empty() && unique_counts.back().first == value) {
+      STATUS_CHECK_LT(unique_counts.back().second,
+                      std::numeric_limits<SignedExampleIdx>::max());
+      unique_counts.back().second++;
+    } else {
+      DCHECK(unique_counts.empty() || unique_counts.back().first < value);
+      unique_counts.push_back({value, 1});
+    }
+  }
+  return unique_counts;
+}
+
+inline absl::StatusOr<std::vector<std::pair<float, SignedExampleIdx>>>
+UniqueCountsFromSortedValues(absl::Span<const float> sorted_values) {
+  return UniqueCountsFromSortedValues(sorted_values,
+                                      [](const float value) { return value; });
+}
 
 // Replaces a subnormal discretized numerical boundary with an equivalent
 // normal value: positive subnormals become the smallest normal float

@@ -45,6 +45,7 @@
 #include "absl/types/span.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/example.pb.h"
+#include "yggdrasil_decision_forests/dataset/types.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
 #include "yggdrasil_decision_forests/utils/math.h"
 #include "yggdrasil_decision_forests/utils/regex.h"
@@ -864,8 +865,9 @@ float FlushSubnormalBoundary(const float boundary) {
 }
 
 absl::StatusOr<std::vector<float>> GenDiscretizedBoundaries(
-    const std::vector<std::pair<float, int>>& candidates, int maximum_num_bins,
-    int min_obs_in_bins, const std::vector<float>& special_values) {
+    absl::Span<const std::pair<float, SignedExampleIdx>> candidates,
+    int64_t maximum_num_bins, int64_t min_obs_in_bins,
+    absl::Span<const float> special_values) {
   // Algorithm:
   //
   // The goal is to create "maximum_num_bins" bins, somehow uniformly by
@@ -912,81 +914,84 @@ absl::StatusOr<std::vector<float>> GenDiscretizedBoundaries(
   const int64_t num_reserved_bins =
       static_cast<int64_t>(special_values.size()) +
       num_special_values_in_bounds;
-  maximum_num_bins = static_cast<int>(std::max<int64_t>(
-      1, static_cast<int64_t>(maximum_num_bins) - num_reserved_bins));
+  maximum_num_bins =
+      std::max<int64_t>(1, maximum_num_bins - num_reserved_bins);
 
-  const int max_num_boundaries = maximum_num_bins - 1;
+  int64_t sum_counts = 0;
+  for (const auto& candidate : candidates) {
+    STATUS_CHECK_GE(candidate.second, 0);
+    STATUS_CHECK_LE(candidate.second,
+                    std::numeric_limits<int64_t>::max() - sum_counts);
+    sum_counts += candidate.second;
+  }
+
   std::vector<float> boundaries;
   if (candidates.size() > static_cast<size_t>(maximum_num_bins)) {
-    int64_t sum_counts = 0;
-    for (const auto& candidate : candidates) {
-      sum_counts += candidate.second;
-    }
+    // Effective maximum number of bins.
+    maximum_num_bins = std::max<int64_t>(
+        1, std::min<int64_t>(maximum_num_bins, sum_counts / min_obs_in_bins));
+    const int64_t max_num_boundaries = maximum_num_bins - 1;
+    if (max_num_boundaries > 0) {
+      // Candidates with more than "maximum_num_bins" elements are "large".
+      const int64_t large_count = sum_counts / maximum_num_bins;
 
-    // Effective maximum number of bins
-    maximum_num_bins = std::min(maximum_num_bins,
-                                static_cast<int>(sum_counts / min_obs_in_bins));
-    // Candidates with more than "maximum_num_bins" elements are "large".
-    const int large_count = sum_counts / maximum_num_bins;
+      // Count of elements not already added and not in the "large" count.
+      int64_t remaining_num_bins = maximum_num_bins;
+      int64_t remaining_count = sum_counts;
 
-    // Count of elements not already added and not in the "large" count.
-    int remaining_num_bins = maximum_num_bins;
-    int64_t remaining_count = sum_counts;
-
-    // Remove the "large" count from the remaining counts.
-    std::vector<bool> is_large_count(candidates.size(), false);
-    for (int candidate_idx = 0; candidate_idx < candidates.size();
-         candidate_idx++) {
-      if (candidates[candidate_idx].second >= large_count) {
-        is_large_count[candidate_idx] = true;
-        remaining_num_bins--;
-        remaining_count -= candidates[candidate_idx].second;
-      }
-    }
-
-    // What is considered "large". Will be updated as new bins are created.
-    if (remaining_num_bins < 1) {
-      remaining_num_bins = 1;
-    }
-    int64_t current_large_count = remaining_count / remaining_num_bins;
-
-    int running_count = 0;
-    int next_bin_idx = 0;
-    for (int candidate_idx = 0;
-         candidate_idx < static_cast<int>(candidates.size()) - 1;
-         candidate_idx++) {
-      if (!is_large_count[candidate_idx]) {
-        remaining_count -= candidates[candidate_idx].second;
-      }
-      running_count += candidates[candidate_idx].second;
-      if (is_large_count[candidate_idx] ||
-          running_count >= current_large_count ||
-          (is_large_count[candidate_idx + 1] &&
-           running_count >= std::max(int64_t{1}, current_large_count / 2))) {
-        const float boundary =
-            utils::MidThreshold(candidates[candidate_idx].first,
-                                candidates[candidate_idx + 1].first);
-        boundaries.push_back(boundary);
-
-        next_bin_idx++;
-        if (next_bin_idx >= max_num_boundaries) {
-          break;
-        }
-        running_count = 0;
-        if (!is_large_count[candidate_idx]) {
+      // Remove the "large" count from the remaining counts.
+      std::vector<bool> is_large_count(candidates.size(), false);
+      for (size_t candidate_idx = 0; candidate_idx < candidates.size();
+           candidate_idx++) {
+        if (candidates[candidate_idx].second >= large_count) {
+          is_large_count[candidate_idx] = true;
           remaining_num_bins--;
-          if (remaining_num_bins < 1) {
-            remaining_num_bins = 1;
+          remaining_count -= candidates[candidate_idx].second;
+        }
+      }
+
+      // What is considered "large". Will be updated as new bins are created.
+      if (remaining_num_bins < 1) {
+        remaining_num_bins = 1;
+      }
+      int64_t current_large_count = remaining_count / remaining_num_bins;
+
+      int64_t running_count = 0;
+      int64_t next_bin_idx = 0;
+      for (size_t candidate_idx = 0; candidate_idx + 1 < candidates.size();
+           candidate_idx++) {
+        if (!is_large_count[candidate_idx]) {
+          remaining_count -= candidates[candidate_idx].second;
+        }
+        running_count += candidates[candidate_idx].second;
+        if (is_large_count[candidate_idx] ||
+            running_count >= current_large_count ||
+            (is_large_count[candidate_idx + 1] &&
+             running_count >= std::max(int64_t{1}, current_large_count / 2))) {
+          const float boundary =
+              utils::MidThreshold(candidates[candidate_idx].first,
+                                  candidates[candidate_idx + 1].first);
+          boundaries.push_back(boundary);
+
+          next_bin_idx++;
+          if (next_bin_idx >= max_num_boundaries) {
+            break;
           }
-          current_large_count = remaining_count / remaining_num_bins;
+          running_count = 0;
+          if (!is_large_count[candidate_idx]) {
+            remaining_num_bins--;
+            if (remaining_num_bins < 1) {
+              remaining_num_bins = 1;
+            }
+            current_large_count = remaining_count / remaining_num_bins;
+          }
         }
       }
     }
   } else {
     // Set to boundaries to be the center in between each bins.
-    int running_count = 0;
-    for (int candidate_idx = 0;
-         candidate_idx < static_cast<int>(candidates.size()) - 1;
+    int64_t running_count = 0;
+    for (size_t candidate_idx = 0; candidate_idx + 1 < candidates.size();
          candidate_idx++) {
       running_count += candidates[candidate_idx].second;
       if (running_count >= min_obs_in_bins) {
