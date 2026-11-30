@@ -75,7 +75,7 @@ absl::Status ConcurrentForLoopWithStatus(
       (num_items + effective_num_blocks - 1) / effective_num_blocks;
 
   Mutex status_mutex;
-  absl::Status status GUARDED_BY(status_mutex);
+  absl::Status status /* GUARDED_BY(status_mutex) */;
   std::atomic<bool> has_failure{false};
 
   for (size_t block_idx = 0; block_idx < effective_num_blocks; block_idx++) {
