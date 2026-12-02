@@ -29,6 +29,7 @@ namespace {
 
 static_assert(
     !std::is_constructible_v<StridedSpan<bool>, const std::vector<bool>&>);
+static_assert(!std::is_convertible_v<absl::Span<double>, StridedSpan<float>>);
 
 template <typename T>
 std::vector<T> ToVector(const StridedSpan<T> span) {
