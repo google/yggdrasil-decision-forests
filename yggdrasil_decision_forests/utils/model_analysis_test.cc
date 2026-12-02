@@ -88,7 +88,7 @@ TEST(ModelAnalysis, ClassificationGoldenModel) {
   options.set_num_threads(1);
   options.set_html_id_prefix("my_report");
   options.mutable_report_header()->set_enabled(false);
-  const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
+  [[maybe_unused]] const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
 
   ASSERT_OK_AND_ASSIGN(const auto analysis,
                        Analyse(*model.get(), dataset, options));
@@ -126,11 +126,11 @@ TEST(ModelAnalysis, ClassificationWithTraining) {
   options.set_html_id_prefix("my_report");
   options.mutable_report_header()->set_enabled(false);
   options.mutable_shap_variable_importance()->set_example_sampling(0.1);
-  const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
+  [[maybe_unused]] const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
 
   ASSERT_OK_AND_ASSIGN(const auto analysis,
                        Analyse(*model.get(), dataset, options));
-  ASSERT_OK_AND_ASSIGN(const auto report,
+  ASSERT_OK_AND_ASSIGN([[maybe_unused]] const auto report,
                        CreateHtmlReport(*model.get(), dataset, "MODEL_PATH",
                                         "DATASET_PATH", analysis, options));
 }
@@ -155,7 +155,7 @@ TEST(ModelAnalysis, Regression) {
   options.set_num_threads(1);
   options.set_html_id_prefix("my_report");
   options.mutable_report_header()->set_enabled(false);
-  const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
+  [[maybe_unused]] const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
 
   ASSERT_OK_AND_ASSIGN(const auto analysis,
                        Analyse(*model.get(), dataset, options));
@@ -184,7 +184,7 @@ TEST(ModelAnalysis, AnomalyDetection) {
   options.set_html_id_prefix("my_report");
   options.mutable_report_header()->set_enabled(false);
   options.mutable_permuted_variable_importance()->set_enabled(false);
-  const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
+  [[maybe_unused]] const auto report_path = file::JoinPath(test::TmpDirectory(), "analysis");
 
   ASSERT_OK_AND_ASSIGN(const auto analysis,
                        Analyse(*model.get(), dataset, options));

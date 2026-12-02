@@ -293,7 +293,7 @@ absl::Status TrainAndTestTester::PostTrainingChecks() {
   }
 
   // Print the model evaluation.
-  ASSIGN_OR_RETURN(const auto evaluation_description,
+  ASSIGN_OR_RETURN([[maybe_unused]] const auto evaluation_description,
                    metric::TextReport(evaluation_));
   // LOG(INFO) << "Evaluation:\n" << evaluation_description;
 

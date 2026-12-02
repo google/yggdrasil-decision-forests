@@ -52,7 +52,6 @@ ManagerCreatorAndWorkers CreateGrpcManagerCreator(
     // Create address.
     auto* address = addresses->add_addresses();
     address->set_ip("localhost");
-    std::string error;
     const int port = test::PickUnusedPortOrDie();
     CHECK_GT(port, 0);
     address->set_port(port);

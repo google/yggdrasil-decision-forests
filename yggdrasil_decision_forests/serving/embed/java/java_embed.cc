@@ -1205,7 +1205,7 @@ absl::Status GenerateTreeInferenceRoutingJava(
   STATUS_CHECK_GT(internal_options.node_offset_bytes, 0);
   STATUS_CHECK_GT(internal_options.tree_index_bytes, 0);
   STATUS_CHECK_GT(internal_options.feature_value_bytes, 0);
-  const std::string node_offset_type =
+  [[maybe_unused]] const std::string node_offset_type =
       JavaInteger(internal_options.node_offset_bytes);
   const std::string tree_index_type =
       JavaInteger(internal_options.tree_index_bytes);
