@@ -43,6 +43,28 @@ ManagerAndWorkers CreateSingleThreadManager(
   return manager_and_workers;
 }
 
+// The requests of the other workers run at the same time on a worker, up to
+// "worker_to_worker_parallelism" (default: "parallel_execution_per_worker").
+TEST(MultiThread, WorkerToWorkerParallelism) {
+  for (const int parallelism : {0, 8}) {
+    SCOPED_TRACE(parallelism);
+    proto::Config config;
+    config.set_implementation_key("MULTI_THREAD");
+    config.MutableExtension(proto::multi_thread)->set_num_workers(3);
+    config.set_verbosity(0);
+    config.set_worker_to_worker_parallelism(parallelism);
+    ASSERT_OK_AND_ASSIGN(auto manager,
+                         CreateManager(config, /*worker_name=*/kToyWorkerKey,
+                                       /*welcome_blob=*/"hello",
+                                       /*parallel_execution_per_worker=*/2));
+    // 16 requests of 1 second to the 2 other workers.
+    ASSERT_OK_AND_ASSIGN(const std::string result,
+                         manager->BlockingRequest("concurrent_requests:16", 0));
+    EXPECT_EQ(result, parallelism == 0 ? "4" : "16");
+    EXPECT_OK(manager->Done());
+  }
+}
+
 // Test invalid manager configurations.
 TEST(MultiThread, InitializationError) {
   proto::Config config;
@@ -92,6 +114,12 @@ TEST(SingleThread, AsynchronousRequestWithSpecificWorker) {
 TEST(SingleThread, AsynchronousIntraWorkerCommunication) {
   auto all = CreateSingleThreadManager();
   TestAsynchronousIntraWorkerCommunication(all.manager.get());
+  all.Join();
+}
+
+TEST(SingleThread, BlockingIntraWorkerCommunication) {
+  auto all = CreateSingleThreadManager();
+  TestBlockingIntraWorkerCommunication(all.manager.get());
   all.Join();
 }
 

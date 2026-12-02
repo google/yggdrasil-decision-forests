@@ -44,6 +44,14 @@ message Config {
   // configuration (and this path will be set automatically).
   optional string working_directory = 6;
 
+  // If > 0, number of requests that a worker sends to the other workers at the
+  // same time ("AsynchronousRequestToOtherWorker"). 0: the
+  // "parallel_execution_per_worker" of "CreateManager". Like
+  // "parallel_execution_per_worker", this is set by the code using the
+  // manager: e.g. an algorithm where a worker sends a request to all the other
+  // workers at once.
+  optional int32 worker_to_worker_parallelism = 7 [default = 0];
+
   // Implementation specific configuration.
   extensions 1000 to max;
 }

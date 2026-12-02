@@ -81,18 +81,27 @@ class MultiThreadManager : public AbstractManager,
     return std::move(answer.value());
   }
 
+  virtual absl::StatusOr<Blob> BlockingRequestToOtherWorker(
+      Blob blob, int target_worker_idx, AbstractWorker* emitter_worker) {
+    return workers_[target_worker_idx]->worker_imp->RunRequest(std::move(blob));
+  }
+
  private:
   struct Worker {
-    void StartThreads(int num_threads, MultiThreadManager* manager) {
+    // "num_inter_worker_threads": threads running the requests of the other
+    // workers (see "Config.worker_to_worker_parallelism").
+    void StartThreads(int num_threads, int num_inter_worker_threads,
+                      MultiThreadManager* manager) {
       process_global_queries.Start(num_threads, [manager, this]() {
         manager->ProcessGlobalQueries(this);
       });
       process_local_queries.Start(num_threads, [manager, this]() {
         manager->ProcessLocalQueries(this);
       });
-      process_inter_workers_local_queries.Start(num_threads, [manager, this]() {
-        manager->ProcessInterWorkersLocalQueries(this);
-      });
+      process_inter_workers_local_queries.Start(
+          num_inter_worker_threads, [manager, this]() {
+            manager->ProcessInterWorkersLocalQueries(this);
+          });
     }
 
     std::unique_ptr<AbstractWorker> worker_imp;
@@ -117,7 +126,17 @@ class MultiThreadManager : public AbstractManager,
                           absl::string_view worker_name, Blob welcome_blob,
                           int parallel_execution_per_worker) override;
 
+  // Number of threads running the requests of the other workers, for
+  // "parallel_execution_per_worker" threads running the requests of the
+  // manager.
+  int NumInterWorkerThreads(int parallel_execution_per_worker) const {
+    return worker_to_worker_parallelism_ > 0 ? worker_to_worker_parallelism_
+                                             : parallel_execution_per_worker;
+  }
+
   int verbosity_;
+  // See "Config.worker_to_worker_parallelism".
+  int worker_to_worker_parallelism_ = 0;
   std::vector<std::unique_ptr<Worker>> workers_;
 
   // Next worker that will solve the next request.

@@ -173,7 +173,7 @@ absl::Status MultiThreadManager::SetParallelExecutionPerWorker(int num) {
   for (auto& worker : workers_) {
     worker->pending_queries.Reopen();
     worker->pending_inter_workers_queries.Reopen();
-    worker->StartThreads(num, this);
+    worker->StartThreads(num, NumInterWorkerThreads(num), this);
   }
   return absl::OkStatus();
 }
@@ -185,6 +185,7 @@ absl::Status MultiThreadManager::Initialize(const proto::Config& config,
   const auto& imp_config = config.GetExtension(proto::multi_thread);
   const auto num_workers = imp_config.num_workers();
   verbosity_ = config.verbosity();
+  worker_to_worker_parallelism_ = config.worker_to_worker_parallelism();
   if (verbosity_ >= 1) {
     LOG(INFO) << "Initialize manager with " << welcome_blob.size()
               << " bytes welcome blob and " << num_workers << " workers";
@@ -202,7 +203,9 @@ absl::Status MultiThreadManager::Initialize(const proto::Config& config,
     RETURN_IF_ERROR(InternalInitializeWorker(worker_idx, num_workers,
                                              worker->worker_imp.get(), this));
     RETURN_IF_ERROR(worker->worker_imp->Setup(welcome_blob));
-    worker->StartThreads(parallel_execution_per_worker, this);
+    worker->StartThreads(parallel_execution_per_worker,
+                         NumInterWorkerThreads(parallel_execution_per_worker),
+                         this);
     workers_.push_back(std::move(worker));
   }
 
