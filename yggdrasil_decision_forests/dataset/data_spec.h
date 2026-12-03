@@ -21,11 +21,14 @@
 #include <stdint.h>
 
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "absl/base/optimization.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -280,6 +283,38 @@ UniqueCountsFromSortedValues(absl::Span<const float> sorted_values) {
 float FlushSubnormalBoundary(float boundary);
 
 // Converts a numerical value into a discretized numerical value.
+//
+// Preconditions on `boundaries`:
+// - Sorted in non-decreasing order and containing no NaN.
+// - Fewer than `kDiscretizedNumericalMissingValue` (65535) entries.
+//
+// Returns `kDiscretizedNumericalMissingValue` when `value` is NaN, and 0 when
+// `boundaries` is empty and `value` is not NaN.
+inline DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
+    absl::Span<const float> boundaries, const float value) {
+  if (ABSL_PREDICT_FALSE(std::isnan(value))) {
+    return kDiscretizedNumericalMissingValue;
+  }
+  if (ABSL_PREDICT_FALSE(boundaries.empty())) {
+    return 0;
+  }
+  DCHECK_LT(boundaries.size(), kDiscretizedNumericalMissingValue);
+  // Branchless binary search (equivalent to std::upper_bound) to avoid branch
+  // mispredictions on unsorted inputs.
+  const float* base = boundaries.data();
+  size_t n = boundaries.size();
+  while (n > 1) {
+    const size_t half = n / 2;
+    base = (base[half] <= value) ? base + half : base;
+    n -= half;
+  }
+  const DiscretizedNumericalIndex discretized_value =
+      static_cast<DiscretizedNumericalIndex>((base - boundaries.data()) +
+                                             (*base <= value));
+  DCHECK_LT(discretized_value, boundaries.size() + 1);
+  return discretized_value;
+}
+
 DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
     const proto::Column& col_spec, float value);
 

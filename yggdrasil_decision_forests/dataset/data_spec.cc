@@ -22,7 +22,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -32,7 +31,6 @@
 #include <utility>
 #include <vector>
 
-#include "absl/base/optimization.h"
 #include "absl/status/status.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/numbers.h"
@@ -86,18 +84,18 @@ void AddBucket(const float value, std::vector<float>* boundaries) {
   const float upper_bound =
       FlushSubnormalBoundary(std::nextafter(value, value + 1.f));
 
-  if (boundaries->empty()) {
-    boundaries->push_back(lower_bound);
-    boundaries->push_back(upper_bound);
-    return;
-  }
-
   boundaries->erase(std::remove_if(boundaries->begin(), boundaries->end(),
                                    [lower_bound, upper_bound](const float v) {
                                      return v >= lower_bound &&
                                             v <= upper_bound;
                                    }),
                     boundaries->end());
+
+  if (boundaries->empty()) {
+    boundaries->push_back(lower_bound);
+    boundaries->push_back(upper_bound);
+    return;
+  }
 
   const float min_value =
       *std::min_element(boundaries->begin(), boundaries->end());
@@ -1054,16 +1052,8 @@ absl::StatusOr<float> DiscretizedNumericalToNumerical(
 
 DiscretizedNumericalIndex NumericalToDiscretizedNumerical(
     const proto::Column& col_spec, const float value) {
-  if (ABSL_PREDICT_FALSE(std::isnan(value))) {
-    return kDiscretizedNumericalMissingValue;
-  }
-  const auto& boundaries = col_spec.discretized_numerical().boundaries();
-  const auto it = std::upper_bound(boundaries.begin(), boundaries.end(), value);
-  DiscretizedNumericalIndex discretized_value =
-      std::distance(boundaries.begin(), it);
-  DCHECK_GE(discretized_value, 0);
-  DCHECK_LT(discretized_value, boundaries.size() + 1);
-  return discretized_value;
+  return NumericalToDiscretizedNumerical(
+      col_spec.discretized_numerical().boundaries(), value);
 }
 
 std::string EscapeTrainingConfigFeatureName(absl::string_view feature_name) {
