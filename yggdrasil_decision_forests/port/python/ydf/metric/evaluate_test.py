@@ -264,7 +264,9 @@ class EvaluatePredictionTest(parameterized.TestCase):
     )
     # Make sure the dataset is not trivial.
     self.assertGreaterEqual(sklearn_rmse, 1.0)
-    self.assertAlmostEqual(evaluation.rmse, sklearn_rmse)
+    # sklearn 1.10+ computes mean_squared_error in y_pred's float32 dtype
+    # rather than promoting float64 labels, differing by ~5e-8.
+    self.assertAlmostEqual(evaluation.rmse, sklearn_rmse, places=6)
 
   @parameterized.product(
       predictions=[
