@@ -181,7 +181,11 @@ TEST_P(MeanAverageErrorLossWeightAndThreadingTest, UpdateGradients) {
                                      &random, thread_pool_.get()));
 
   ASSERT_THAT(gradients, Not(IsEmpty()));
-  EXPECT_THAT(gradients.front().gradient, ElementsAre(-1, -1, 1, 1));
+  if (weighted) {
+    EXPECT_THAT(gradients.front().gradient, ElementsAre(-1, -1, 0, 1));
+  } else {
+    EXPECT_THAT(gradients.front().gradient, ElementsAre(-1, -1, 1, 1));
+  }
 }
 
 TEST_P(MeanAverageErrorLossWeightAndThreadingTest, ComputeLoss) {

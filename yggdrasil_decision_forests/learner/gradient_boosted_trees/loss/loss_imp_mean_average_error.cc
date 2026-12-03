@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -49,16 +50,11 @@ void UpdateGradientsSingleThread(const absl::Span<const float> labels,
   DCHECK_EQ(labels.size(), gradient_data.size());
   DCHECK_EQ(labels.size(), hessian_data.size());
 
-  // We use "table" to avoid a branch in the following loop.
-  // This optimization was found to improve the code speed. This should be
-  // revisited as new compilers are likely to do this optimization
-  // automatically one day.
-  static float table[] = {-1.f, 1.f};
-
   for (size_t example_idx = 0; example_idx < labels.size(); ++example_idx) {
     const float label = labels[example_idx];
     const float prediction = predictions[example_idx];
-    gradient_data[example_idx] = table[label >= prediction];
+    gradient_data[example_idx] =
+        static_cast<float>((label > prediction) - (label < prediction));
     hessian_data[example_idx] = 1.f;
   }
 }
