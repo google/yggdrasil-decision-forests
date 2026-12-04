@@ -898,6 +898,52 @@ class GradientBoostedTreesTest(parameterized.TestCase):
     proba_predictions_2 = model.predict(dataset)
     npt.assert_allclose(proba_predictions_2, proba_predictions, rtol=1e-5)
 
+  def test_set_output_logits_poisson_regression(self):
+    dataset = {
+        "x": np.arange(200, dtype=np.float32),
+        "y": (np.arange(200) % 7).astype(np.float32),
+    }
+    model = specialized_learners.GradientBoostedTreesLearner(
+        label="y",
+        task=generic_model.Task.REGRESSION,
+        loss="POISSON",
+        num_trees=10,
+    ).train(dataset)
+    assert isinstance(
+        model, gradient_boosted_trees_model.GradientBoostedTreesModel
+    )
+    self.assertFalse(model.output_logits())
+    rate_predictions = model.predict(dataset)
+    npt.assert_array_less(0.0, rate_predictions)
+
+    model.set_output_logits(True)
+    self.assertTrue(model.output_logits())
+    log_rate_predictions = model.predict(dataset)
+    npt.assert_allclose(
+        np.exp(log_rate_predictions), rate_predictions, rtol=1e-5
+    )
+
+    model.set_output_logits(False)
+    self.assertFalse(model.output_logits())
+    npt.assert_allclose(model.predict(dataset), rate_predictions, rtol=1e-5)
+
+  def test_output_logits_poisson_without_link_function(self):
+    dataset = {
+        "x": np.arange(200, dtype=np.float32),
+        "y": (np.arange(200) % 7).astype(np.float32),
+    }
+    model = specialized_learners.GradientBoostedTreesLearner(
+        label="y",
+        task=generic_model.Task.REGRESSION,
+        loss="POISSON",
+        apply_link_function=False,
+        num_trees=10,
+    ).train(dataset)
+    assert isinstance(
+        model, gradient_boosted_trees_model.GradientBoostedTreesModel
+    )
+    self.assertTrue(model.output_logits())
+
   def test_set_output_logits_regression_raises_error(self):
     model = self.abalone_regression_gbdt
     with self.assertRaisesRegex(

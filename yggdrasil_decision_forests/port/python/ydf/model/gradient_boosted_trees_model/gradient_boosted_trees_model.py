@@ -49,10 +49,14 @@ class GradientBoostedTreesModel(decision_forest_model.DecisionForestModel):
     )
 
   def output_logits(self) -> bool:
-    """If true, the model outputs logits instead of probabilities.
+    """If true, the model outputs raw scores without activation function.
 
-    Only for classification models. If false, the model outputs probabilities.
-    This is `False` by default. Note that model probabilities are (by default)
+    Only for classification models and regression models trained with the
+    POISSON loss. For classification models, if false, the model outputs
+    probabilities. For POISSON regression models, if false, the model outputs
+    the predicted rate; if true, it outputs the log of the predicted rate. This
+    is `False` by default (unless the model was trained with
+    `apply_link_function=False`). Note that model probabilities are (by default)
     not calibrated.
 
     The value of `output_logits` is serialized with the model and persists if
@@ -88,11 +92,15 @@ class GradientBoostedTreesModel(decision_forest_model.DecisionForestModel):
     return self._model.output_logits()
 
   def set_output_logits(self, output_logits: bool) -> None:
-    """Sets whether the model outputs logits or probabilities.
+    """If true, the model applies an activation function to the output.
 
-    Only for classification models. If false, the model outputs probabilities.
-    If true, the model outputs logits. This is `False` by default. Note that
-    model probabilities are (by default) not calibrated.
+    Only for classification models and regression models trained with the
+    POISSON loss. For classification models, if false, the model outputs
+    probabilities; if true, the model outputs logits. For POISSON regression
+    models, if false, the model outputs the predicted rate; if true, it outputs
+    the log of the predicted rate. This is `False` by default (unless the model
+    was trained with `apply_link_function=False`). Note that model
+    probabilities are (by default) not calibrated.
 
     The value of `output_logits` is serialized with the model and persists if
     the model is saved and loaded.

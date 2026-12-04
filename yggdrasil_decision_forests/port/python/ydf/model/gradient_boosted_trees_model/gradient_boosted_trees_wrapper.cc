@@ -29,8 +29,32 @@
 #include "yggdrasil_decision_forests/model/abstract_model.h"
 #include "yggdrasil_decision_forests/model/abstract_model.pb.h"
 #include "yggdrasil_decision_forests/model/gradient_boosted_trees/gradient_boosted_trees.h"
+#include "yggdrasil_decision_forests/model/gradient_boosted_trees/gradient_boosted_trees.pb.h"
+#include "yggdrasil_decision_forests/utils/status_macros.h"
 
 namespace yggdrasil_decision_forests::port::python {
+
+namespace {
+
+// Returns an error if the model does not support the "output_logits" option.
+// Classification models output logits (instead of probabilities), and
+// regression models with the POISSON loss output the log of the predicted rate
+// (instead of the rate).
+absl::Status CheckSupportsOutputLogits(
+    const model::gradient_boosted_trees::GradientBoostedTreesModel& model) {
+  if (model.task() == model::proto::CLASSIFICATION) {
+    return absl::OkStatus();
+  }
+  if (model.task() == model::proto::REGRESSION &&
+      model.loss() == model::gradient_boosted_trees::proto::Loss::POISSON) {
+    return absl::OkStatus();
+  }
+  return absl::InvalidArgumentError(
+      "output_logits is only supported for classification tasks and for "
+      "regression tasks with the POISSON loss.");
+}
+
+}  // namespace
 
 absl::StatusOr<std::unique_ptr<GradientBoostedTreesCCModel>>
 GradientBoostedTreesCCModel::Create(
@@ -71,19 +95,13 @@ void GradientBoostedTreesCCModel::set_initial_predictions(
 }
 
 absl::StatusOr<bool> GradientBoostedTreesCCModel::output_logits() const {
-  if (gbt_model_->task() != model::proto::CLASSIFICATION) {
-    return absl::InvalidArgumentError(
-        "output_logits is only supported for classification tasks.");
-  }
+  RETURN_IF_ERROR(CheckSupportsOutputLogits(*gbt_model_));
   return gbt_model_->output_logits();
 }
 
 absl::Status GradientBoostedTreesCCModel::set_output_logits(
     const bool output_logits) {
-  if (gbt_model_->task() != model::proto::CLASSIFICATION) {
-    return absl::InvalidArgumentError(
-        "output_logits is only supported for classification tasks.");
-  }
+  RETURN_IF_ERROR(CheckSupportsOutputLogits(*gbt_model_));
   invalidate_engine_ = true;
   gbt_model_->set_output_logits(output_logits);
   return absl::OkStatus();

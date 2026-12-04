@@ -17,6 +17,10 @@
     learners), which failed.
 -   Fix the crash (uncaught exception) when the existence of a local file
     cannot be checked, e.g. without permission on its directory.
+-   `model.output_logits()` and `model.set_output_logits()` now support
+    regression models trained with the POISSON loss. They failed for all
+    regression models, although POISSON models trained with
+    `apply_link_function=False` output logits.
 
 ## 0.17.0 - 2026-11-02
 
