@@ -104,13 +104,15 @@ class RandomForestLearner(generic_learner.GenericCCLearner):
       NUMERICAL_UPLIFT. Name of a numerical feature that identifies the
       treatment in an uplift problem. The value 0 is reserved for the control
       treatment. Currently, only 0/1 binary treatments are supported.
-    features: Input features to use. If None, use all input features. Otherwise,
-      use only the listed features unless include_all_columns=True. YDF infers
-      the semantic of each feature unless you specify it in `features`.
-      For in-memory data, YDF uses the listed features in the order given and
-      appends any other included features in dataset order.
-      The label, weights, uplift treatment and ranking_group columns should not
-      be specified as features.
+    features: If None, all columns are used as features. The semantic of the
+      features is determined automatically. Otherwise, if
+      include_all_columns=False (default) only the column listed in `features`
+      are imported. If include_all_columns=True, all the columns are imported as
+      features and only the semantic of the columns NOT in `features` is
+      determined automatically. If specified,  defines the order of the features
+      - any non-listed features are appended in-order after the specified
+      features (if include_all_columns=True). The label, weights, uplift
+      treatment and ranking_group columns should not be specified as features.
     include_all_columns: See `features`.
     max_vocab_count: Maximum size of the vocabulary of CATEGORICAL and
       CATEGORICAL_SET columns stored as strings. If more unique values exist,
@@ -121,8 +123,10 @@ class RandomForestLearner(generic_learner.GenericCCLearner):
       `min_vocab_frequency` are considered as out-of-vocabulary.
     discretize_numerical_columns: If true, discretize all the numerical columns
       before training. Discretized numerical columns are faster to train with,
-      but they can reduce model quality. To discretize individual features,
-      set their semantic to `DISCRETIZED_NUMERICAL` in `features`.
+      but they can have a negative impact on the model quality. Using
+      `discretize_numerical_columns=True` is equivalent as setting the column
+      semantic DISCRETIZED_NUMERICAL in the `features` argument. See the
+      definition of DISCRETIZED_NUMERICAL for more details.
     num_discretized_numerical_bins: Number of bins used when disretizing
       numerical columns.
     max_num_scanned_rows_to_infer_semantic: Number of rows to scan when
@@ -144,11 +148,10 @@ class RandomForestLearner(generic_learner.GenericCCLearner):
       label classes are determined automatically from the dataset. If provided,
       it forces a specific order for the label classes. All label values present
       in the dataset must be included in this list.
-    data_spec: Data specification to use instead of inferring one (advanced).
-      It determines which columns to read and their semantics. When supplied,
-      the learner skips inference settings such as `include_all_columns`,
-      `max_vocab_count`, `min_vocab_frequency`, `discretize_numerical_columns`
-      and `num_discretized_numerical_bins`.
+    data_spec: Dataspec to be used (advanced). If a data spec is given,
+      `include_all_columns`, `max_vocab_count`,
+      `min_vocab_frequency`, `discretize_numerical_columns` and
+      `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
       training configuration proto is merged with the one implicitely defined by
       the learner. Can be used to set internal or advanced parameters that are
@@ -948,13 +951,15 @@ class IsolationForestLearner(generic_learner.GenericCCLearner):
       NUMERICAL_UPLIFT. Name of a numerical feature that identifies the
       treatment in an uplift problem. The value 0 is reserved for the control
       treatment. Currently, only 0/1 binary treatments are supported.
-    features: Input features to use. If None, use all input features. Otherwise,
-      use only the listed features unless include_all_columns=True. YDF infers
-      the semantic of each feature unless you specify it in `features`.
-      For in-memory data, YDF uses the listed features in the order given and
-      appends any other included features in dataset order.
-      The label, weights, uplift treatment and ranking_group columns should not
-      be specified as features.
+    features: If None, all columns are used as features. The semantic of the
+      features is determined automatically. Otherwise, if
+      include_all_columns=False (default) only the column listed in `features`
+      are imported. If include_all_columns=True, all the columns are imported as
+      features and only the semantic of the columns NOT in `features` is
+      determined automatically. If specified,  defines the order of the features
+      - any non-listed features are appended in-order after the specified
+      features (if include_all_columns=True). The label, weights, uplift
+      treatment and ranking_group columns should not be specified as features.
     include_all_columns: See `features`.
     max_vocab_count: Maximum size of the vocabulary of CATEGORICAL and
       CATEGORICAL_SET columns stored as strings. If more unique values exist,
@@ -965,8 +970,10 @@ class IsolationForestLearner(generic_learner.GenericCCLearner):
       `min_vocab_frequency` are considered as out-of-vocabulary.
     discretize_numerical_columns: If true, discretize all the numerical columns
       before training. Discretized numerical columns are faster to train with,
-      but they can reduce model quality. To discretize individual features,
-      set their semantic to `DISCRETIZED_NUMERICAL` in `features`.
+      but they can have a negative impact on the model quality. Using
+      `discretize_numerical_columns=True` is equivalent as setting the column
+      semantic DISCRETIZED_NUMERICAL in the `features` argument. See the
+      definition of DISCRETIZED_NUMERICAL for more details.
     num_discretized_numerical_bins: Number of bins used when disretizing
       numerical columns.
     max_num_scanned_rows_to_infer_semantic: Number of rows to scan when
@@ -988,11 +995,10 @@ class IsolationForestLearner(generic_learner.GenericCCLearner):
       label classes are determined automatically from the dataset. If provided,
       it forces a specific order for the label classes. All label values present
       in the dataset must be included in this list.
-    data_spec: Data specification to use instead of inferring one (advanced).
-      It determines which columns to read and their semantics. When supplied,
-      the learner skips inference settings such as `include_all_columns`,
-      `max_vocab_count`, `min_vocab_frequency`, `discretize_numerical_columns`
-      and `num_discretized_numerical_bins`.
+    data_spec: Dataspec to be used (advanced). If a data spec is given,
+      `include_all_columns`, `max_vocab_count`,
+      `min_vocab_frequency`, `discretize_numerical_columns` and
+      `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
       training configuration proto is merged with the one implicitely defined by
       the learner. Can be used to set internal or advanced parameters that are
@@ -1344,13 +1350,15 @@ class GradientBoostedTreesLearner(generic_learner.GenericCCLearner):
       NUMERICAL_UPLIFT. Name of a numerical feature that identifies the
       treatment in an uplift problem. The value 0 is reserved for the control
       treatment. Currently, only 0/1 binary treatments are supported.
-    features: Input features to use. If None, use all input features. Otherwise,
-      use only the listed features unless include_all_columns=True. YDF infers
-      the semantic of each feature unless you specify it in `features`.
-      For in-memory data, YDF uses the listed features in the order given and
-      appends any other included features in dataset order.
-      The label, weights, uplift treatment and ranking_group columns should not
-      be specified as features.
+    features: If None, all columns are used as features. The semantic of the
+      features is determined automatically. Otherwise, if
+      include_all_columns=False (default) only the column listed in `features`
+      are imported. If include_all_columns=True, all the columns are imported as
+      features and only the semantic of the columns NOT in `features` is
+      determined automatically. If specified,  defines the order of the features
+      - any non-listed features are appended in-order after the specified
+      features (if include_all_columns=True). The label, weights, uplift
+      treatment and ranking_group columns should not be specified as features.
     include_all_columns: See `features`.
     max_vocab_count: Maximum size of the vocabulary of CATEGORICAL and
       CATEGORICAL_SET columns stored as strings. If more unique values exist,
@@ -1361,8 +1369,10 @@ class GradientBoostedTreesLearner(generic_learner.GenericCCLearner):
       `min_vocab_frequency` are considered as out-of-vocabulary.
     discretize_numerical_columns: If true, discretize all the numerical columns
       before training. Discretized numerical columns are faster to train with,
-      but they can reduce model quality. To discretize individual features,
-      set their semantic to `DISCRETIZED_NUMERICAL` in `features`.
+      but they can have a negative impact on the model quality. Using
+      `discretize_numerical_columns=True` is equivalent as setting the column
+      semantic DISCRETIZED_NUMERICAL in the `features` argument. See the
+      definition of DISCRETIZED_NUMERICAL for more details.
     num_discretized_numerical_bins: Number of bins used when disretizing
       numerical columns.
     max_num_scanned_rows_to_infer_semantic: Number of rows to scan when
@@ -1384,11 +1394,10 @@ class GradientBoostedTreesLearner(generic_learner.GenericCCLearner):
       label classes are determined automatically from the dataset. If provided,
       it forces a specific order for the label classes. All label values present
       in the dataset must be included in this list.
-    data_spec: Data specification to use instead of inferring one (advanced).
-      It determines which columns to read and their semantics. When supplied,
-      the learner skips inference settings such as `include_all_columns`,
-      `max_vocab_count`, `min_vocab_frequency`, `discretize_numerical_columns`
-      and `num_discretized_numerical_bins`.
+    data_spec: Dataspec to be used (advanced). If a data spec is given,
+      `include_all_columns`, `max_vocab_count`,
+      `min_vocab_frequency`, `discretize_numerical_columns` and
+      `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
       training configuration proto is merged with the one implicitely defined by
       the learner. Can be used to set internal or advanced parameters that are
@@ -2290,13 +2299,15 @@ class DistributedGradientBoostedTreesLearner(generic_learner.GenericCCLearner):
       NUMERICAL_UPLIFT. Name of a numerical feature that identifies the
       treatment in an uplift problem. The value 0 is reserved for the control
       treatment. Currently, only 0/1 binary treatments are supported.
-    features: Input features to use. If None, use all input features. Otherwise,
-      use only the listed features unless include_all_columns=True. YDF infers
-      the semantic of each feature unless you specify it in `features`.
-      For in-memory data, YDF uses the listed features in the order given and
-      appends any other included features in dataset order.
-      The label, weights, uplift treatment and ranking_group columns should not
-      be specified as features.
+    features: If None, all columns are used as features. The semantic of the
+      features is determined automatically. Otherwise, if
+      include_all_columns=False (default) only the column listed in `features`
+      are imported. If include_all_columns=True, all the columns are imported as
+      features and only the semantic of the columns NOT in `features` is
+      determined automatically. If specified,  defines the order of the features
+      - any non-listed features are appended in-order after the specified
+      features (if include_all_columns=True). The label, weights, uplift
+      treatment and ranking_group columns should not be specified as features.
     include_all_columns: See `features`.
     max_vocab_count: Maximum size of the vocabulary of CATEGORICAL and
       CATEGORICAL_SET columns stored as strings. If more unique values exist,
@@ -2328,11 +2339,10 @@ class DistributedGradientBoostedTreesLearner(generic_learner.GenericCCLearner):
       label classes are determined automatically from the dataset. If provided,
       it forces a specific order for the label classes. All label values present
       in the dataset must be included in this list.
-    data_spec: Data specification to use instead of inferring one (advanced).
-      It determines which columns to read and their semantics. When supplied,
-      the learner skips inference settings such as `include_all_columns`,
-      `max_vocab_count`, `min_vocab_frequency`, `discretize_numerical_columns`
-      and `num_discretized_numerical_bins`.
+    data_spec: Dataspec to be used (advanced). If a data spec is given,
+      `include_all_columns`, `max_vocab_count`,
+      `min_vocab_frequency`, `discretize_numerical_columns` and
+      `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
       training configuration proto is merged with the one implicitely defined by
       the learner. Can be used to set internal or advanced parameters that are
@@ -2706,13 +2716,15 @@ class CartLearner(generic_learner.GenericCCLearner):
       NUMERICAL_UPLIFT. Name of a numerical feature that identifies the
       treatment in an uplift problem. The value 0 is reserved for the control
       treatment. Currently, only 0/1 binary treatments are supported.
-    features: Input features to use. If None, use all input features. Otherwise,
-      use only the listed features unless include_all_columns=True. YDF infers
-      the semantic of each feature unless you specify it in `features`.
-      For in-memory data, YDF uses the listed features in the order given and
-      appends any other included features in dataset order.
-      The label, weights, uplift treatment and ranking_group columns should not
-      be specified as features.
+    features: If None, all columns are used as features. The semantic of the
+      features is determined automatically. Otherwise, if
+      include_all_columns=False (default) only the column listed in `features`
+      are imported. If include_all_columns=True, all the columns are imported as
+      features and only the semantic of the columns NOT in `features` is
+      determined automatically. If specified,  defines the order of the features
+      - any non-listed features are appended in-order after the specified
+      features (if include_all_columns=True). The label, weights, uplift
+      treatment and ranking_group columns should not be specified as features.
     include_all_columns: See `features`.
     max_vocab_count: Maximum size of the vocabulary of CATEGORICAL and
       CATEGORICAL_SET columns stored as strings. If more unique values exist,
@@ -2723,8 +2735,10 @@ class CartLearner(generic_learner.GenericCCLearner):
       `min_vocab_frequency` are considered as out-of-vocabulary.
     discretize_numerical_columns: If true, discretize all the numerical columns
       before training. Discretized numerical columns are faster to train with,
-      but they can reduce model quality. To discretize individual features,
-      set their semantic to `DISCRETIZED_NUMERICAL` in `features`.
+      but they can have a negative impact on the model quality. Using
+      `discretize_numerical_columns=True` is equivalent as setting the column
+      semantic DISCRETIZED_NUMERICAL in the `features` argument. See the
+      definition of DISCRETIZED_NUMERICAL for more details.
     num_discretized_numerical_bins: Number of bins used when disretizing
       numerical columns.
     max_num_scanned_rows_to_infer_semantic: Number of rows to scan when
@@ -2746,11 +2760,10 @@ class CartLearner(generic_learner.GenericCCLearner):
       label classes are determined automatically from the dataset. If provided,
       it forces a specific order for the label classes. All label values present
       in the dataset must be included in this list.
-    data_spec: Data specification to use instead of inferring one (advanced).
-      It determines which columns to read and their semantics. When supplied,
-      the learner skips inference settings such as `include_all_columns`,
-      `max_vocab_count`, `min_vocab_frequency`, `discretize_numerical_columns`
-      and `num_discretized_numerical_bins`.
+    data_spec: Dataspec to be used (advanced). If a data spec is given,
+      `include_all_columns`, `max_vocab_count`,
+      `min_vocab_frequency`, `discretize_numerical_columns` and
+      `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
       training configuration proto is merged with the one implicitely defined by
       the learner. Can be used to set internal or advanced parameters that are
