@@ -61,8 +61,14 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
   // "PredictQuickScorerSequential".
   const hn::ScalableTag<LeafMask> d;
   const int kNumParallelExamples = hn::Lanes(d);
+  constexpr size_t kMaxParallelExamples = HWY_MAX_LANES_D(decltype(d));
   const hn::Rebind<float, decltype(d)> df;
-  const hn::Rebind<int, decltype(d)> di;
+
+  const int num_trees = model.num_trees;
+  const int max_num_leafs_per_tree = model.max_num_leafs_per_tree;
+  const bool global_imputation_optimization =
+      model.global_imputation_optimization;
+  const float initial_prediction = model.initial_prediction;
 
   const size_t num_leaf_masks =
       static_cast<size_t>(model.num_trees) *
@@ -117,12 +123,13 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
       for (const auto& is_higher_condition : model.is_higher_conditions) {
         const float* begin_example =
             &sample_reader[0].numerical_value +
-            is_higher_condition.internal_feature_idx * major_feature_offset;
+            static_cast<size_t>(is_higher_condition.internal_feature_idx) *
+                major_feature_offset;
         const auto feature_values = hn::LoadU(df, begin_example);
 
         // Note: model.global_imputation_optimization = true for nearly all
         // models, so this branch is almost never taken.
-        if (!model.global_imputation_optimization) {
+        if (!global_imputation_optimization) {
           // If any feature value is Nan
           //   Create NaN mask
           //   Iterate over examples and apply leaf mask * nan mask
@@ -137,15 +144,14 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
                 hn::VecFromMask(d, hn::Not(hn::PromoteMaskTo(d, df, nan_mask)));
             // Apply all the masks
             for (const auto& item : is_higher_condition.missing_value_items) {
+              const size_t offset =
+                  static_cast<size_t>(item.tree_idx) * kNumParallelExamples;
               // For now, use unaligned load for slightly better performance.
-              const auto active = hn::LoadU(
-                  d, &active_leaf_buffer[item.tree_idx * kNumParallelExamples]);
+              const auto active = hn::LoadU(d, &active_leaf_buffer[offset]);
               const auto leaf_mask = hn::Set(d, item.leaf_mask);
               const auto new_active =
                   hn::And(active, hn::Or(leaf_mask, no_nan_mask_d));
-              hn::Store(
-                  new_active, d,
-                  &active_leaf_buffer[item.tree_idx * kNumParallelExamples]);
+              hn::StoreU(new_active, d, &active_leaf_buffer[offset]);
             }
 
             // Missing values are represented as Nan. They will fail at the
@@ -160,8 +166,9 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
           // Note: "comparison" is either 0x00000000 or 0xFFFFFFFF depending on
           // the node condition value.
           if (!hn::AllFalse(df, comparison)) {
-            auto active_leaf_buffer_ptr =
-                &active_leaf_buffer[item.tree_idx * kNumParallelExamples];
+            const size_t offset =
+                static_cast<size_t>(item.tree_idx) * kNumParallelExamples;
+            auto* active_leaf_buffer_ptr = &active_leaf_buffer[offset];
             // For now, use unaligned load for slightly better performance.
             auto active = hn::LoadU(d, active_leaf_buffer_ptr);
             // The mask attached to the condition i.e. the mask to apply on the
@@ -181,22 +188,19 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
            model.categorical_contains_conditions) {
         const int* begin_example =
             &sample_reader[0].categorical_value +
-            contains_condition.internal_feature_idx * major_feature_offset;
+            static_cast<size_t>(contains_condition.internal_feature_idx) *
+                major_feature_offset;
 
-        alignas(64) int32_t feature_vals[kNumParallelExamples];
-        const auto feature_values_vec = hn::LoadU(di, begin_example);
-        hn::Store(feature_values_vec, di, feature_vals);
-
-        const LeafMask* leaf_mask_streams[kNumParallelExamples];
+        const LeafMask* leaf_mask_streams[kMaxParallelExamples];
         for (int sub_example_idx = 0; sub_example_idx < kNumParallelExamples;
              ++sub_example_idx) {
           leaf_mask_streams[sub_example_idx] =
-              &contains_condition
-                   .items[model.num_trees * feature_vals[sub_example_idx]];
+              &contains_condition.items[static_cast<size_t>(num_trees) *
+                                        begin_example[sub_example_idx]];
         }
 
-        alignas(64) LeafMask tmp_masks[kNumParallelExamples];
-        for (int tree_idx = 0; tree_idx < model.num_trees; ++tree_idx) {
+        alignas(64) LeafMask tmp_masks[kMaxParallelExamples];
+        for (int tree_idx = 0; tree_idx < num_trees; ++tree_idx) {
           for (size_t sub_example_idx = 0;
                sub_example_idx < kNumParallelExamples; ++sub_example_idx) {
             tmp_masks[sub_example_idx] =
@@ -204,7 +208,8 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
           }
           const auto leaf_masks = hn::Load(d, tmp_masks);
           auto* active_ptr =
-              &active_leaf_buffer[tree_idx * kNumParallelExamples];
+              &active_leaf_buffer[static_cast<size_t>(tree_idx) *
+                                  kNumParallelExamples];
           const auto current_active = hn::Load(d, active_ptr);
           hn::StoreU(hn::And(current_active, leaf_masks), d, active_ptr);
         }
@@ -226,31 +231,34 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
             for (int mask_idx = range_masks.first;
                  mask_idx < range_masks.second; mask_idx++) {
               const auto& mask = contains_condition.mask_buffer[mask_idx];
-              active_leaf_buffer[mask.first * kNumParallelExamples +
+              active_leaf_buffer[static_cast<size_t>(mask.first) *
+                                     kNumParallelExamples +
                                  sub_example_idx] &= mask.second;
             }
           }
         }
       }
 
+      float accumulators[kMaxParallelExamples];
 #pragma loop unroll(full)
       for (int sub_example_idx = 0; sub_example_idx < kNumParallelExamples;
            ++sub_example_idx) {
-        prediction_reader[sub_example_idx] = model.initial_prediction;
+        accumulators[sub_example_idx] = initial_prediction;
       }
 
-      auto* leaf_reader = model.leaf_values.data();
-      for (int tree_idx = 0; tree_idx < model.num_trees; ++tree_idx) {
+      const auto* leaf_reader = model.leaf_values.data();
+      for (int tree_idx = 0; tree_idx < num_trees; ++tree_idx) {
+        const LeafMask* active_ptr =
+            &active_leaf_buffer[static_cast<size_t>(tree_idx) *
+                                kNumParallelExamples];
 #pragma loop unroll(full)
         for (int sub_example_idx = 0; sub_example_idx < kNumParallelExamples;
              ++sub_example_idx) {
-          const auto shift_mask =
-              active_leaf_buffer[tree_idx * kNumParallelExamples +
-                                 sub_example_idx];
+          const auto shift_mask = active_ptr[sub_example_idx];
           const auto node_idx = absl::countr_zero(shift_mask);
-          prediction_reader[sub_example_idx] += leaf_reader[node_idx];
+          accumulators[sub_example_idx] += leaf_reader[node_idx];
         }
-        leaf_reader += model.max_num_leafs_per_tree;
+        leaf_reader += max_num_leafs_per_tree;
       }
 
 // Note: The compiler should be able to remove the following loop when
@@ -259,7 +267,7 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
       for (int sub_example_idx = 0; sub_example_idx < kNumParallelExamples;
            ++sub_example_idx) {
         prediction_reader[sub_example_idx] =
-            Activation(prediction_reader[sub_example_idx]);
+            Activation(accumulators[sub_example_idx]);
       }
 
       sample_reader_addr +=
