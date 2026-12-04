@@ -128,8 +128,16 @@ void PredictQuickScorerMajorFeatureOffsetLegacy(
   // "PredictQuickScorerSequential".
   constexpr int kNumParallelExamples = 4;
 
+#ifdef __AVX2__
+  const bool use_simd =
+      model.cpu_supports_avx2 && num_examples >= kNumParallelExamples;
+#else
+  const bool use_simd = false;
+#endif
   const size_t active_leaf_buffer_size =
-      model.num_trees * kNumParallelExamples * sizeof(LeafMask);
+      static_cast<size_t>(model.num_trees) *
+      static_cast<size_t>(use_simd ? kNumParallelExamples : 1) *
+      sizeof(LeafMask);
   const size_t alignment = 32 * 8;
 
   // Make sure the allocated chunk of memory is a multiple of "alignment".
@@ -178,7 +186,7 @@ void PredictQuickScorerMajorFeatureOffsetLegacy(
   int example_idx = 0;
 
 #ifdef __AVX2__
-  if (model.cpu_supports_avx2) {
+  if (use_simd) {
     // `fixed_length_features` can be empty, in which case the data pointer is
     // nullptr. Performing arithmetic on the address avoids UB and branches.
     auto sample_reader_addr =

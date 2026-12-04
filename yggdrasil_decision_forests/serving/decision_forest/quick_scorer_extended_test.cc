@@ -620,6 +620,132 @@ TEST(QuickScorer, FinalizeIsHigherConditionItems) {
   EXPECT_EQ(items[2].threshold, 3);
 }
 
+template <typename Model>
+class QuickScorerEngineTest : public ::testing::Test {};
+
+using QuickScorerModelTypes =
+    ::testing::Types<GradientBoostedTreesRegressionQuickScorerExtended,
+                     GradientBoostedTreesRegressionQuickScorerExtendedHighway>;
+TYPED_TEST_SUITE(QuickScorerEngineTest, QuickScorerModelTypes);
+
+template <typename Model>
+void FillCyclicToyExamples(const Model& quick_scorer_model,
+                           const int num_examples,
+                           typename Model::ExampleSet* examples,
+                           std::vector<float>* expected_base_predictions) {
+  examples->FillMissing(quick_scorer_model);
+
+  const auto feature_1 =
+      Model::ExampleSet::GetNumericalFeatureId("num_2", quick_scorer_model)
+          .value();
+  const auto feature_2 =
+      Model::ExampleSet::GetCategoricalFeatureId("cat", quick_scorer_model)
+          .value();
+  const auto feature_3 = Model::ExampleSet::GetCategoricalSetFeatureId(
+                             "cat_set", quick_scorer_model)
+                             .value();
+  const auto feature_4 =
+      Model::ExampleSet::GetNumericalFeatureId("disc_num", quick_scorer_model)
+          .value();
+
+  constexpr float kNum2Values[] = {0.5f, 1.0f, 1.5f, 2.5f, 3.5f};
+  constexpr int kCatValues[] = {0, 1, 2, 0, 1};
+  constexpr float kDiscNumValues[] = {0.00f, 0.05f, 0.10f, 0.20f, 0.30f};
+  constexpr float kExpected[] = {
+      1 + 4 + 40 + 400 + 1000 + 10000, 1 + 3 + 20 + 300 + 2000 + 10000,
+      1 + 3 + 20 + 400 + 3000 + 20000, 1 + 2 + 30 + 400 + 3000 + 20000,
+      1 + 1 + 10 + 300 + 2000 + 20000};
+
+  expected_base_predictions->clear();
+  expected_base_predictions->reserve(num_examples);
+  for (int i = 0; i < num_examples; ++i) {
+    const int k = i % 5;
+    examples->SetNumerical(i, feature_1, kNum2Values[k], quick_scorer_model);
+    examples->SetCategorical(i, feature_2, kCatValues[k], quick_scorer_model);
+    switch (k) {
+      case 0:
+        examples->SetCategoricalSet(i, feature_3, {"v1"}, quick_scorer_model);
+        break;
+      case 1:
+        examples->SetCategoricalSet(i, feature_3, {"v2"}, quick_scorer_model);
+        break;
+      case 2:
+        examples->SetCategoricalSet(i, feature_3, {"v3"}, quick_scorer_model);
+        break;
+      case 3:
+        examples->SetCategoricalSet(i, feature_3,
+                                    std::vector<std::string>{"v2", "v3"},
+                                    quick_scorer_model);
+        break;
+      case 4:
+        examples->SetMissingCategoricalSet(i, feature_3, quick_scorer_model);
+        break;
+    }
+    examples->SetNumerical(i, feature_4, kDiscNumValues[k], quick_scorer_model);
+    expected_base_predictions->push_back(kExpected[k]);
+  }
+}
+
+TYPED_TEST(QuickScorerEngineTest, VaryingBatchSizesAcrossSimdWidth) {
+  using testing::ElementsAreArray;
+  GradientBoostedTreesModel model;
+  dataset::VerticalDataset dataset;
+  BuildToyModelAndToyDataset(model::proto::Task::REGRESSION,
+                             /*use_num_feature=*/true, /*use_cat_feature=*/true,
+                             /*use_discnum_feature=*/true,
+                             /*use_catset_feature=*/true, &model, &dataset);
+  TypeParam quick_scorer_model;
+  ASSERT_OK(GenericToSpecializedModel(model, &quick_scorer_model));
+
+  // Exercise empty, sub-SIMD (1..7 covering 128/256/512-bit lanes), exact
+  // SIMD multiples, and SIMD + sequential tail batches.
+  for (const int num_examples : {0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 17}) {
+    SCOPED_TRACE(testing::Message() << "num_examples=" << num_examples);
+    typename TypeParam::ExampleSet examples(num_examples, quick_scorer_model);
+    std::vector<float> expected;
+    FillCyclicToyExamples(quick_scorer_model, num_examples, &examples,
+                          &expected);
+
+    std::vector<float> predictions = {-1.f};
+    Predict(quick_scorer_model, examples, num_examples, &predictions);
+    EXPECT_THAT(predictions, ElementsAreArray(expected));
+  }
+}
+
+TYPED_TEST(QuickScorerEngineTest, StackAndHeapBufferThresholds) {
+  using testing::ElementsAreArray;
+  // duplicate_factor=120 -> 600 trees: fits on stack for sequential batches
+  // (600 * 8 = 4.8 KB), exceeds 16 KB stack on AVX2/AVX-512 SIMD batches.
+  // duplicate_factor=500 -> 2500 trees: exceeds 16 KB stack even for
+  // single-example sequential batches (2500 * 8 = 20 KB).
+  for (const int duplicate_factor : {120, 500}) {
+    GradientBoostedTreesModel model;
+    dataset::VerticalDataset dataset;
+    BuildToyModelAndToyDataset(
+        model::proto::Task::REGRESSION, /*use_num_feature=*/true,
+        /*use_cat_feature=*/true, /*use_discnum_feature=*/true,
+        /*use_catset_feature=*/true, &model, &dataset, duplicate_factor);
+    TypeParam quick_scorer_model;
+    ASSERT_OK(GenericToSpecializedModel(model, &quick_scorer_model));
+
+    for (const int num_examples : {0, 1, 3, 5, 9}) {
+      SCOPED_TRACE(testing::Message() << "duplicate_factor=" << duplicate_factor
+                                      << " num_examples=" << num_examples);
+      typename TypeParam::ExampleSet examples(num_examples, quick_scorer_model);
+      std::vector<float> expected;
+      FillCyclicToyExamples(quick_scorer_model, num_examples, &examples,
+                            &expected);
+      for (float& value : expected) {
+        value *= duplicate_factor;
+      }
+
+      std::vector<float> predictions;
+      Predict(quick_scorer_model, examples, num_examples, &predictions);
+      EXPECT_THAT(predictions, ElementsAreArray(expected));
+    }
+  }
+}
+
 }  // namespace
 }  // namespace decision_forest
 }  // namespace serving

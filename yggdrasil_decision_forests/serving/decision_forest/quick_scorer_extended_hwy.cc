@@ -64,7 +64,10 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
   const hn::Rebind<float, decltype(d)> df;
   const hn::Rebind<int, decltype(d)> di;
 
-  const size_t num_leaf_masks = model.num_trees * kNumParallelExamples;
+  const size_t num_leaf_masks =
+      static_cast<size_t>(model.num_trees) *
+      static_cast<size_t>(
+          num_examples >= kNumParallelExamples ? kNumParallelExamples : 1);
   const size_t bytes_needed = num_leaf_masks * sizeof(LeafMask);
   const size_t required_stack_allocation = bytes_needed + HWY_ALIGNMENT;
 
