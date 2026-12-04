@@ -24,6 +24,9 @@ Changelog under `yggdrasil_decision_forests/port/python/CHANGELOG.md`.
     `NOT_FOUND` for a missing directory, `file::RecursivelyDelete` fails with
     `NOT_FOUND` for a missing path, and `file::FileExists` returns errors (e.g.
     `PERMISSION_DENIED`) instead of throwing an exception.
+-   POISSON models with a non-regression task now fail validation, and the
+    POISSON QuickScorer engines reject models without exactly one initial
+    prediction.
 
 ## 1.13.0 - 2026-10-30
 

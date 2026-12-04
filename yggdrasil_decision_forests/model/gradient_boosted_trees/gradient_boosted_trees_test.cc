@@ -311,6 +311,24 @@ TEST(GradientBoostedTrees, PoissonLossWithClassificationTaskOnDataset) {
                "Only regression is supported with poison loss");
 }
 
+TEST(GradientBoostedTrees, ValidatePoissonLossWithRankingTaskFails) {
+  GradientBoostedTreesModel model;
+  model.set_loss(proto::Loss::POISSON, {});
+  model.set_task(model::proto::RANKING);
+  dataset::AddColumn("label", dataset::proto::ColumnType::NUMERICAL,
+                     model.mutable_data_spec());
+  dataset::AddColumn("group", dataset::proto::ColumnType::HASH,
+                     model.mutable_data_spec());
+  model.set_label_col_idx(0);
+  model.set_ranking_group_col(1);
+  model.mutable_initial_predictions()->push_back(0);
+  model.set_num_trees_per_iter(1);
+
+  EXPECT_THAT(model.Validate(),
+              test::StatusIs(absl::StatusCode::kInvalidArgument,
+                             "only compatible with the REGRESSION task"));
+}
+
 TEST(GradientBoostedTrees, GetLossName) {
   GradientBoostedTreesModel model;
 

@@ -594,7 +594,7 @@ template <>
 absl::Status GenericToSpecializedModel(
     const model::gradient_boosted_trees::GradientBoostedTreesModel& src,
     GradientBoostedTreesPoissonRegressionQuickScorerExtended* dst) {
-  if (src.loss() != Loss::POISSON) {
+  if (src.loss() != Loss::POISSON || src.initial_predictions().size() != 1) {
     return absl::InvalidArgumentError(
         "The GBDT is not trained for regression with poisson loss.");
   }
@@ -644,7 +644,7 @@ template <>
 absl::Status GenericToSpecializedModel(
     const model::gradient_boosted_trees::GradientBoostedTreesModel& src,
     GradientBoostedTreesPoissonRegressionQuickScorerExtendedHighway* dst) {
-  if (src.loss() != Loss::POISSON) {
+  if (src.loss() != Loss::POISSON || src.initial_predictions().size() != 1) {
     return absl::InvalidArgumentError(
         "The GBDT is not trained for regression with poisson loss.");
   }

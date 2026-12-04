@@ -23,6 +23,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset.h"
 #include "yggdrasil_decision_forests/model/decision_tree/decision_tree.h"
@@ -299,6 +300,26 @@ TEST(QuickScorer, Compilation_Num) {
   PredictQuickScorer(quick_scorer_model, examples, 5, &predictions);
 
   EXPECT_THAT(predictions, ElementsAre(1 + 4, 1 + 3, 1 + 3, 1 + 2, 1 + 1));
+}
+
+TEST(QuickScorer, PoissonWithInvalidInitialPredictionsFails) {
+  GradientBoostedTreesModel model;
+  dataset::VerticalDataset dataset;
+  BuildToyModelAndToyDataset(
+      model::proto::Task::REGRESSION, /*use_num_feature=*/true,
+      /*use_cat_feature=*/false, /*use_discnum_feature=*/false,
+      /*use_catset_feature=*/false, &model, &dataset);
+  model.set_loss(Loss::POISSON, {});
+  model.mutable_initial_predictions()->clear();
+
+  GradientBoostedTreesPoissonRegressionQuickScorerExtended legacy_model;
+  EXPECT_THAT(GenericToSpecializedModel(model, &legacy_model),
+              test::StatusIs(absl::StatusCode::kInvalidArgument));
+
+  GradientBoostedTreesPoissonRegressionQuickScorerExtendedHighway
+      highway_model;
+  EXPECT_THAT(GenericToSpecializedModel(model, &highway_model),
+              test::StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(QuickScorer, Compilation_Num_Nan) {

@@ -231,6 +231,11 @@ absl::Status GradientBoostedTreesModel::Validate() const {
     default:
       return absl::InvalidArgumentError("Unknown task in GBDT");
   }
+  if (loss_ == proto::Loss::POISSON &&
+      task() != model::proto::Task::REGRESSION) {
+    return absl::InvalidArgumentError(
+        "The POISSON loss is only compatible with the REGRESSION task");
+  }
   if (initial_predictions_.size() != expected_initial_predictions_size) {
     return absl::InvalidArgumentError("Invalid initial_predictions in GBDT");
   }
