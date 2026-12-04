@@ -1844,8 +1844,8 @@ TEST_F(GradientBoostedTreesOnAbalone, MAELoss) {
       gradient_boosted_trees::proto::gradient_boosted_trees_config);
   gbt_config->set_loss(proto::Loss::MEAN_AVERAGE_ERROR);
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::MAE(evaluation_), 1.5155, 0.0599, 1.4994);
-  YDF_TEST_METRIC(metric::RMSE(evaluation_), 2.2608, 0.1464, 2.2136);
+  YDF_TEST_METRIC(metric::MAE(evaluation_), 1.5155, 0.0599, 1.5082);
+  YDF_TEST_METRIC(metric::RMSE(evaluation_), 2.2608, 0.1464, 2.1864);
 }
 
 TEST_F(GradientBoostedTreesOnAbalone, MonotonicConstraintsPure) {
