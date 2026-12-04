@@ -294,7 +294,11 @@ class GradientBoostedTreesModel(decision_forest_model.DecisionForestModel):
     return self._model.early_stopping_triggered()
 
   def activation(self) -> custom_loss.Activation:
-    """The model activation function."""
+    """The model activation function.
+
+    Note that the activation function is not applied if `output_logits()` is
+    true.
+    """
     loss = self._model.loss()
     if loss in [
         gradient_boosted_trees_pb2.Loss.BINOMIAL_LOG_LIKELIHOOD,
@@ -303,12 +307,13 @@ class GradientBoostedTreesModel(decision_forest_model.DecisionForestModel):
       return custom_loss.Activation.SIGMOID
     elif loss == gradient_boosted_trees_pb2.Loss.MULTINOMIAL_LOG_LIKELIHOOD:
       return custom_loss.Activation.SOFTMAX
+    elif loss == gradient_boosted_trees_pb2.Loss.POISSON:
+      return custom_loss.Activation.EXP
     elif loss in [
         gradient_boosted_trees_pb2.Loss.SQUARED_ERROR,
         gradient_boosted_trees_pb2.Loss.LAMBDA_MART_NDCG,
         gradient_boosted_trees_pb2.Loss.LAMBDA_MART_NDCG5,
         gradient_boosted_trees_pb2.Loss.XE_NDCG_MART,
-        gradient_boosted_trees_pb2.Loss.POISSON,
         gradient_boosted_trees_pb2.Loss.MEAN_AVERAGE_ERROR,
     ]:
       return custom_loss.Activation.IDENTITY

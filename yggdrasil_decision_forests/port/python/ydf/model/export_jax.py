@@ -52,6 +52,9 @@ ArrayBool = MutableSequence[int]
 _PARAM_LEAF_VALUES = "leaf_values"
 _PARAM_INITIAL_PREDICTIONS = "initial_predictions"
 
+# Clamping of the accumulator before the EXP activation (POISSON loss).
+_EXP_CLAMP_BOUND = 19.0
+
 
 # Index of the type of conditions in the intermediate tree representation.
 class ConditionType(enum.IntEnum):
@@ -610,6 +613,11 @@ class InternalForest:
         model, gradient_boosted_trees_model.GradientBoostedTreesModel
     ):
       self.activation = model.activation()
+      if (
+          self.activation != custom_loss.Activation.IDENTITY
+          and model.output_logits()
+      ):
+        self.activation = custom_loss.Activation.IDENTITY
     else:
       self.activation = custom_loss.Activation.IDENTITY
 
@@ -1066,6 +1074,10 @@ def _predict_fn(
       return jax.nn.sigmoid(raw_output)
     elif forest.activation == custom_loss.Activation.SOFTMAX:
       return jax.nn.softmax(raw_output)
+    elif forest.activation == custom_loss.Activation.EXP:
+      return jax.numpy.exp(
+          jax.numpy.clip(raw_output, -_EXP_CLAMP_BOUND, _EXP_CLAMP_BOUND)
+      )
     else:
       raise ValueError(f"Unsupported activation: {forest.activation!r}")
 

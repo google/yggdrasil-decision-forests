@@ -30,11 +30,14 @@ class Activation(enum.Enum):
 
   Not all activation functions are supported for all custom losses. Activation
   function IDENTITY (i.e., no activation function applied) is always supported.
+
+  EXP activation clamps the value [-19, 19] before exponentiating.
   """
 
   IDENTITY = "IDENTITY"
   SIGMOID = "SIGMOID"
   SOFTMAX = "SOFTMAX"
+  EXP = "EXP"
 
 
 @dataclasses.dataclass(frozen=True)

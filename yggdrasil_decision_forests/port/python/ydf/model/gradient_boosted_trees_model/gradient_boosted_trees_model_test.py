@@ -440,6 +440,22 @@ class GradientBoostedTreesTest(parameterized.TestCase):
         custom_loss.Activation.IDENTITY,
     )
 
+  def test_activation_poisson(self):
+    dataset = {
+        "x": np.arange(200, dtype=np.float32),
+        "y": (np.arange(200) % 7).astype(np.float32),
+    }
+    model = specialized_learners.GradientBoostedTreesLearner(
+        label="y",
+        task=generic_model.Task.REGRESSION,
+        loss="POISSON",
+        num_trees=10,
+    ).train(dataset)
+    assert isinstance(
+        model, gradient_boosted_trees_model.GradientBoostedTreesModel
+    )
+    self.assertEqual(model.activation(), custom_loss.Activation.EXP)
+
   def test_num_trees_per_iterations(self):
     self.assertEqual(self.adult_binary_class_gbdt.num_trees_per_iteration(), 1)
 

@@ -21,6 +21,8 @@
     regression models trained with the POISSON loss. They failed for all
     regression models, although POISSON models trained with
     `apply_link_function=False` output logits.
+-   `model.to_jax_function()` now applies the exponential activation of
+    POISSON models and respects `model.output_logits()`.
 
 ## 0.17.0 - 2026-11-02
 
