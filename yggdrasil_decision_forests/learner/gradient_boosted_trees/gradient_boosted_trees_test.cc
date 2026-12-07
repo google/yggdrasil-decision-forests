@@ -450,6 +450,96 @@ TEST(GradientBoostedTrees, ExtractValidationDatasetWithGroup) {
   EXPECT_TRUE(group_intersection.empty());
 }
 
+// The largest group must not be held out if it is much larger than the
+// target validation set. Previously, the first (largest) group always went to
+// the validation set: grouped by "native_country", "United-States" (~90% of
+// the examples) was held out.
+TEST(GradientBoostedTrees, ExtractValidationDatasetWithDominantGroup) {
+  const std::string ds_typed_path =
+      absl::StrCat("csv:", file::JoinPath(DatasetDir(), "adult.csv"));
+  dataset::proto::DataSpecification data_spec;
+  dataset::proto::DataSpecificationGuide guide;
+  dataset::CreateDataSpec(ds_typed_path, false, guide, &data_spec);
+  dataset::VerticalDataset dataset;
+  CHECK_OK(LoadVerticalDataset(ds_typed_path, data_spec, &dataset));
+  const int group_feature_idx =
+      dataset::GetColumnIdxFromName("native_country", data_spec);
+
+  utils::RandomEngine random(1234);
+  dataset::VerticalDataset training;
+  dataset::VerticalDataset validation;
+  CHECK_OK(internal::ExtractValidationDataset(dataset, 0.2f, group_feature_idx,
+                                              &training, &validation, &random));
+  EXPECT_EQ(training.nrow() + validation.nrow(), dataset.nrow());
+  EXPECT_GT(training.nrow(), 0.75 * dataset.nrow());
+  EXPECT_GT(validation.nrow(), 0);
+}
+
+// With many groups of the same size, the validation set contains
+// "validation_set_ratio" of the examples, like the sampling per example.
+// Previously, it contained ratio / (1 + ratio) of the examples.
+TEST(GradientBoostedTrees, ExtractValidationDatasetWithEqualGroups) {
+  dataset::VerticalDataset dataset;
+  *dataset.mutable_data_spec() = PARSE_TEST_PROTO(R"pb(
+    columns {
+      type: CATEGORICAL
+      name: "group"
+      categorical { number_of_unique_values: 201 is_already_integerized: true }
+    }
+  )pb");
+  CHECK_OK(dataset.CreateColumnsFromDataspec());
+  // 200 groups of 5 examples.
+  for (int i = 0; i < 1000; i++) {
+    dataset.AppendExample({{"group", absl::StrCat(1 + i / 5)}});
+  }
+  utils::RandomEngine random(1234);
+  dataset::VerticalDataset training;
+  dataset::VerticalDataset validation;
+  CHECK_OK(internal::ExtractValidationDataset(dataset, 0.2f, /*group=*/0,
+                                              &training, &validation, &random));
+  EXPECT_EQ(validation.nrow(), 200);
+  EXPECT_EQ(training.nrow(), 800);
+}
+
+// Each range of group sizes is represented in the validation set: the
+// largest groups do not all go to the validation set.
+TEST(GradientBoostedTrees, ExtractValidationDatasetGroupSizesAreMixed) {
+  dataset::VerticalDataset dataset;
+  *dataset.mutable_data_spec() = PARSE_TEST_PROTO(R"pb(
+    columns {
+      type: CATEGORICAL
+      name: "group"
+      categorical { number_of_unique_values: 1001 is_already_integerized: true }
+    }
+  )pb");
+  CHECK_OK(dataset.CreateColumnsFromDataspec());
+  // 100 groups of 10 examples (first), and 500 groups of 2 examples.
+  int group = 1;
+  for (int i = 0; i < 100; i++, group++) {
+    for (int j = 0; j < 10; j++) {
+      dataset.AppendExample({{"group", absl::StrCat(group)}});
+    }
+  }
+  for (int i = 0; i < 500; i++, group++) {
+    for (int j = 0; j < 2; j++) {
+      dataset.AppendExample({{"group", absl::StrCat(group)}});
+    }
+  }
+  utils::RandomEngine random(1234);
+  dataset::VerticalDataset training;
+  dataset::VerticalDataset validation;
+  CHECK_OK(internal::ExtractValidationDataset(dataset, 0.2f, /*group=*/0,
+                                              &training, &validation, &random));
+  EXPECT_EQ(validation.nrow(), 400);
+  // The validation examples of the large groups (group <= 100).
+  const auto& values =
+      validation.ColumnWithCast<dataset::VerticalDataset::CategoricalColumn>(0)
+          ->values();
+  const int64_t large = std::count_if(values.begin(), values.end(),
+                                      [](int value) { return value <= 100; });
+  EXPECT_EQ(large, 200);
+}
+
 TEST(GradientBoostedTrees, CreateGradientDataset) {
   ASSERT_OK_AND_ASSIGN(const dataset::VerticalDataset dataset,
                        CreateToyDataset());
@@ -3085,7 +3175,7 @@ class GradientBoostedTreesOnSyntheticRanking
 
 TEST_F(GradientBoostedTreesOnSyntheticRanking, Base) {
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.7151, 0.025, 0.7255);
+  YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.7151, 0.025, 0.7169);
 }
 
 TEST_F(GradientBoostedTreesOnSyntheticRanking, SquaredError) {
@@ -3118,7 +3208,7 @@ TEST_F(GradientBoostedTreesOnSyntheticRanking, IndicatorLabelsQuality) {
   dataset_filename_ = "synthetic_ranking_indicator_train.csv";
   dataset_test_filename_ = "synthetic_ranking_indicator_test.csv";
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.5337, 0.0725, 0.5204);
+  YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.5337, 0.0725, 0.5047);
 }
 
 class GradientBoostedTreesOnSurvivalAnalysisWithLeftTruncation
