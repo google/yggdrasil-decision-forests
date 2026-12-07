@@ -2163,7 +2163,6 @@ GradientBoostedTreesLearner::GetGenericHyperParameterSpecification() const {
 - `LAMBDA_MART_NDCG`: LambdaMART with NDCG@5.
 - `XE_NDCG_MART`:  Cross Entropy Loss NDCG. See arxiv.org/abs/1911.09798.
 - `BINARY_FOCAL_LOSS`: Focal loss. Only valid for binary classification. See https://arxiv.org/pdf/1708.02002.pdf.
-- `POISSON`: Poisson log likelihood. Only valid for regression.
 - `MEAN_AVERAGE_ERROR`: Mean average error a.k.a. MAE.
 - `LAMBDA_MART_NDCG5`: DEPRECATED, use LAMBDA_MART_NDCG. LambdaMART with NDCG@5. 
 )");
