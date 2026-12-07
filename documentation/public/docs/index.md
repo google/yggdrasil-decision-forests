@@ -186,6 +186,7 @@ model.save("/tmp/my_model")
 -   Enjoy backward compatibility for model and learners since 2018.
 -   [Edits trees](tutorial/editing_trees.ipynb) in Python.
 -   Define [custom loss](tutorial/custom_loss.ipynb) in Python.
+-   Define [custom metrics](tutorial/custom_metric.ipynb) and adapt [scikit-learn metrics](tutorial/custom_metric_sklearn.ipynb) in Python.
 -   Calibration [custom loss](tutorial/binary_calibration.ipynb) in Python.
 
 ## Next steps

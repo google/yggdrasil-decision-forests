@@ -138,6 +138,8 @@ nav:
     - Inspecting trees: tutorial/inspecting_trees.ipynb
     - Editing trees: tutorial/editing_trees.ipynb
     - Custom loss: tutorial/custom_loss.ipynb
+    - Custom metric: tutorial/custom_metric.ipynb
+    - Adapting scikit-learn metrics: tutorial/custom_metric_sklearn.ipynb
     - Calibration Theory: tutorial/pav_calibration_theory.ipynb
   - Other APIs:
     - CLI quickstart: cli_quickstart.md
