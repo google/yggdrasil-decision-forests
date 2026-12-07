@@ -7,6 +7,9 @@ Changelog under `yggdrasil_decision_forests/port/python/CHANGELOG.md`.
 
 ### Fix
 
+-   Fix checkpointing and resumption for distributed GBT ranking models.
+    `GetLabelStatistics` left `num_examples` unset for `RANKING`, writing empty
+    prediction checkpoint shards and crashing workers on checkpoint restoration.
 -   Fix the aggregation of the ranking validation metrics (e.g. NDCG) of the
     distributed GBT learner across evaluation workers. Partial NDCGs were
     weighted by the sum of example weights instead of the sum of group weights,

@@ -743,10 +743,140 @@ class DatasetSyntheticRanking : public utils::TrainAndTestTester {
   }
 };
 
-// Train and test a model on the adult dataset.
+// Train and test a model on the synthetic ranking dataset.
 TEST_F(DatasetSyntheticRanking, Base) {
   TrainAndEvaluateModel();
   YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.7018, 0.0258, 0.7058);
+}
+
+TEST_F(DatasetSyntheticRanking, ResumeTrainingFromCheckpoint) {
+  // Use 8 workers so prediction checkpoints are split into multiple shards.
+  *deployment_config_.mutable_distribute() = PARSE_TEST_PROTO(R"pb(
+    implementation_key: "MULTI_THREAD"
+    [yggdrasil_decision_forests.distribute.proto.multi_thread] {
+      num_workers: 8
+    }
+  )pb");
+  deployment_config_.set_cache_path(file::JoinPath(
+      test::TmpDirectory(), "resume_ranking_training_from_checkpoint"));
+  deployment_config_.set_try_resume_training(true);
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->set_checkpoint_interval_trees(5);
+  TrainAndEvaluateModel();
+  const double expected_ndcg = metric::NDCG(evaluation_);
+
+  const std::string checkpoint_root =
+      file::JoinPath(deployment_config_.cache_path(), kFileNameCheckPoint);
+  const std::string snapshot_dir =
+      file::JoinPath(checkpoint_root, kFileNameSnapshot);
+  ASSERT_OK_AND_ASSIGN(std::deque<int> snapshots,
+                       utils::GetSnapshots(snapshot_dir));
+  ASSERT_THAT(snapshots, ElementsAre(0, 5, 10));
+
+  // Verify checkpoint metadata records num_examples and prediction shards
+  // contain all training predictions (previously 0 bytes for Task::RANKING).
+  proto::Checkpoint checkpoint_5;
+  ASSERT_OK(file::GetBinaryProto(
+      file::JoinPath(checkpoint_root, "5", "checkpoint"), &checkpoint_5,
+      file::Defaults()));
+  EXPECT_EQ(checkpoint_5.label_statistics().num_examples(),
+            train_dataset_.nrow());
+  EXPECT_EQ(checkpoint_5.num_shards(), 2);
+
+  std::vector<std::string> prediction_shards;
+  ASSERT_OK(file::Match(file::JoinPath(checkpoint_root, "5", "predictions*"),
+                        &prediction_shards, file::Defaults()));
+  ASSERT_EQ(prediction_shards.size(), 2);
+  size_t total_prediction_bytes = 0;
+  for (const auto& shard : prediction_shards) {
+    ASSERT_OK_AND_ASSIGN(const std::string content, file::GetContent(shard));
+    EXPECT_GT(content.size(), 0);
+    total_prediction_bytes += content.size();
+  }
+  EXPECT_EQ(total_prediction_bytes, train_dataset_.nrow() * sizeof(float));
+
+  // Remove the final snapshot so resuming reloads the checkpoint at iteration 5
+  // (including the sharded training predictions) and trains iterations 5..9.
+  ASSERT_OK(file::RecursivelyDelete(file::JoinPath(snapshot_dir, "snapshot_10"),
+                                    file::Defaults()));
+  ASSERT_OK_AND_ASSIGN(snapshots, utils::GetSnapshots(snapshot_dir));
+  ASSERT_THAT(snapshots, ElementsAre(0, 5));
+
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_EQ(gbt_model->NumTrees(), 10);
+  ASSERT_OK_AND_ASSIGN(snapshots, utils::GetSnapshots(snapshot_dir));
+  EXPECT_THAT(snapshots, ElementsAre(0, 5, 10));
+  // LambdaMART breaks prediction ties with the manager's RNG, which resets on
+  // manager restart, so compare quality rather than exact tree structure.
+  EXPECT_NEAR(metric::NDCG(evaluation_), expected_ndcg, 0.02);
+}
+
+TEST_F(DatasetSyntheticRanking, BaseWithFailure) {
+  *deployment_config_.mutable_distribute() = PARSE_TEST_PROTO(R"pb(
+    implementation_key: "MULTI_THREAD"
+    [yggdrasil_decision_forests.distribute.proto.multi_thread] {
+      num_workers: 8
+    }
+  )pb");
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(20);
+  spe_config->set_checkpoint_interval_trees(5);
+  spe_config->mutable_internal()->set_simulate_worker_failure(true);
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::NDCG(evaluation_), 0.6);
+}
+
+TEST_F(DatasetSyntheticRanking, RestoreCheckpointFailsOnTruncatedPredictions) {
+  *deployment_config_.mutable_distribute() = PARSE_TEST_PROTO(R"pb(
+    implementation_key: "MULTI_THREAD"
+    [yggdrasil_decision_forests.distribute.proto.multi_thread] {
+      num_workers: 8
+    }
+  )pb");
+  deployment_config_.set_cache_path(file::JoinPath(
+      test::TmpDirectory(), "restore_checkpoint_fails_on_truncated_preds"));
+  deployment_config_.set_try_resume_training(true);
+  pass_validation_dataset_ = false;
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->set_checkpoint_interval_trees(5);
+  TrainAndEvaluateModel();
+
+  const std::string checkpoint_root =
+      file::JoinPath(deployment_config_.cache_path(), kFileNameCheckPoint);
+  const std::string snapshot_dir =
+      file::JoinPath(checkpoint_root, kFileNameSnapshot);
+  ASSERT_OK(file::RecursivelyDelete(file::JoinPath(snapshot_dir, "snapshot_10"),
+                                    file::Defaults()));
+
+  std::vector<std::string> prediction_shards;
+  ASSERT_OK(file::Match(file::JoinPath(checkpoint_root, "5", "predictions*"),
+                        &prediction_shards, file::Defaults()));
+  ASSERT_FALSE(prediction_shards.empty());
+  for (const auto& shard : prediction_shards) {
+    ASSERT_OK(file::SetContent(shard, ""));
+  }
+
+  ASSERT_OK_AND_ASSIGN(
+      auto learner, model::GetLearner(train_config_, deployment_config_));
+  const std::string dataset_path = absl::StrCat(
+      "csv:", file::JoinPath(EffectiveDatasetRootDirectory(),
+                             dataset_filename_));
+  EXPECT_THAT(
+      learner->TrainWithStatus(dataset_path, dataspec_),
+      StatusIs(absl::StatusCode::kInternal,
+               HasSubstr("Invalid number of training predictions")));
 }
 
 TEST(CheckConfiguration, SuccessIfNoDiscretization) {

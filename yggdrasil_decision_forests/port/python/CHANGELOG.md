@@ -4,6 +4,10 @@
 
 ### Fix
 
+-   Fix checkpointing and resumption for distributed GBT ranking models.
+    Prediction checkpoint shards were written empty because `num_examples` was
+    unset in the ranking label statistics, causing worker crashes on checkpoint
+    restoration after preemption or resumption.
 -   Fix the aggregation of the ranking validation metrics (e.g. NDCG) of the
     distributed GBT learner across evaluation workers. Partial NDCGs were
     weighted by the sum of example weights instead of the sum of group weights,

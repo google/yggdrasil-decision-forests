@@ -1576,7 +1576,7 @@ absl::Status EmitCreateCheckpoint(
       [&](const int shard_idx) -> std::pair<size_t, size_t> {
     const auto num_example_per_shard =
         (num_examples + num_shards - 1) / num_shards;
-    return {shard_idx * num_example_per_shard,
+    return {std::min(num_examples, shard_idx * num_example_per_shard),
             std::min(num_examples, (shard_idx + 1) * num_example_per_shard)};
   };
 

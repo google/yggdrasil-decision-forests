@@ -493,8 +493,10 @@ absl::Status DistributedGradientBoostedTreesWorker::GetLabelStatistics(
           answer->mutable_label_statistics(), thread_pool_.get()));
     } break;
     case model::proto::Task::RANKING: {
-      // The ranking loss does not use label statistics.
-      answer->mutable_label_statistics();
+      // The ranking loss does not use label statistics, but CreateCheckpoint
+      // needs num_examples to shard worker predictions.
+      answer->mutable_label_statistics()->set_num_examples(
+          dataset_->num_examples());
     } break;
     default:
       return absl::InvalidArgumentError(absl::StrCat(
@@ -1266,6 +1268,13 @@ absl::Status DistributedGradientBoostedTreesWorker::RestoreCheckpoint(
   LOG(INFO) << "Restore checkpoint to iter " << request.iter_idx() << " (was "
             << iter_idx_ << " before)";
 
+  if (request.num_weak_models() < 0) {
+    return absl::InternalError(absl::Substitute(
+        "Invalid number of weak models in RestoreCheckpoint: $0",
+        request.num_weak_models()));
+  }
+  const size_t num_weak_models = static_cast<size_t>(request.num_weak_models());
+
   if (GetWorkerType() == WorkerType::kTRAINER) {
     iter_idx_ = request.iter_idx();
     const auto path = file::JoinPath(request.checkpoint_dir(), "predictions");
@@ -1274,6 +1283,15 @@ absl::Status DistributedGradientBoostedTreesWorker::RestoreCheckpoint(
     RETURN_IF_ERROR(
         distributed_decision_tree::dataset_cache::ShardedFloatColumnReader::
             ReadAndAppend(path, 0, request.num_shards(), &predictions_));
+    const size_t expected_num_predictions =
+        dataset_->num_examples() * num_weak_models;
+    if (predictions_.size() != expected_num_predictions) {
+      return absl::InternalError(absl::Substitute(
+          "Invalid number of training predictions in checkpoint $0: got $1, "
+          "expected $2 ($3 examples x $4 weak models).",
+          path, predictions_.size(), expected_num_predictions,
+          dataset_->num_examples(), num_weak_models));
+    }
     received_initial_predictions_ = true;
     RETURN_IF_ERROR(InitializeTrainingWorkerMemory(request.num_weak_models()));
 
@@ -1299,6 +1317,15 @@ absl::Status DistributedGradientBoostedTreesWorker::RestoreCheckpoint(
     RETURN_IF_ERROR(
         distributed_decision_tree::dataset_cache::FloatColumnReader::
             ReadAndAppend(path, &validation_.predictions));
+    const size_t expected_num_predictions =
+        validation_.dataset->nrow() * num_weak_models;
+    if (validation_.predictions.size() != expected_num_predictions) {
+      return absl::InternalError(absl::Substitute(
+          "Invalid number of validation predictions in checkpoint $0: got $1, "
+          "expected $2 ($3 examples x $4 weak models).",
+          path, validation_.predictions.size(), expected_num_predictions,
+          validation_.dataset->nrow(), num_weak_models));
+    }
     received_initial_predictions_ = true;
   } else {
     return absl::InternalError("Unknown worker type");
@@ -1310,6 +1337,24 @@ absl::Status DistributedGradientBoostedTreesWorker::RestoreCheckpoint(
 absl::Status DistributedGradientBoostedTreesWorker::CreateCheckpoint(
     const proto::WorkerRequest::CreateCheckpoint& request,
     proto::WorkerResult::CreateCheckpoint* answer) {
+  if (request.begin_example_idx() < 0 ||
+      request.end_example_idx() < request.begin_example_idx()) {
+    return absl::InternalError(absl::Substitute(
+        "Invalid example range [$0, $1) for checkpoint shard $2.",
+        request.begin_example_idx(), request.end_example_idx(),
+        request.shard_idx()));
+  }
+  const size_t begin_idx =
+      static_cast<size_t>(request.begin_example_idx()) * weak_models_.size();
+  const size_t end_idx =
+      static_cast<size_t>(request.end_example_idx()) * weak_models_.size();
+  if (end_idx > predictions_.size()) {
+    return absl::InternalError(absl::Substitute(
+        "Prediction range [$0, $1) out of bounds for checkpoint shard $2 "
+        "(predictions size: $3).",
+        begin_idx, end_idx, request.shard_idx(), predictions_.size()));
+  }
+
   const auto path = file::JoinPath(welcome_.work_directory(), kFileNameTmp,
                                    utils::GenUniqueId());
   answer->set_shard_idx(request.shard_idx());
@@ -1319,8 +1364,6 @@ absl::Status DistributedGradientBoostedTreesWorker::CreateCheckpoint(
   // in memory).
   distributed_decision_tree::dataset_cache::FloatColumnWriter writer;
   RETURN_IF_ERROR(writer.Open(path));
-  size_t begin_idx = request.begin_example_idx() * weak_models_.size();
-  size_t end_idx = request.end_example_idx() * weak_models_.size();
   RETURN_IF_ERROR(writer.WriteValues(
       absl::MakeSpan(predictions_).subspan(begin_idx, end_idx - begin_idx)));
   RETURN_IF_ERROR(writer.Close());
