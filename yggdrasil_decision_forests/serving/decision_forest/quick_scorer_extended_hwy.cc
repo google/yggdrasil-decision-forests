@@ -159,29 +159,36 @@ HWY_NOINLINE void PredictQuickScorerHighwayImpl(
           }
         }
 
+#if HWY_ARCH_ARM
+        // Precompute the max non-NaN value once per feature so the inner loop
+        // exits via a scalar float compare. On Arm, hn::AllFalse needs a copy
+        // to an integer register before it can branch, which is costly if done
+        // once per item. On x86, it's cheap.
+        const float max_feature_value = hn::ReduceMax(
+            df, hn::MaxNumber(feature_values, hn::Neg(hn::Inf(df))));
+#endif
         for (const auto& item : is_higher_condition.items) {
-          const auto threshold = hn::Set(df, item.threshold);
-
-          const auto comparison = hn::Ge(feature_values, threshold);
-          // Note: "comparison" is either 0x00000000 or 0xFFFFFFFF depending on
-          // the node condition value.
-          if (!hn::AllFalse(df, comparison)) {
-            const size_t offset =
-                static_cast<size_t>(item.tree_idx) * kNumParallelExamples;
-            auto* active_leaf_buffer_ptr = &active_leaf_buffer[offset];
-            // For now, use unaligned load for slightly better performance.
-            auto active = hn::LoadU(d, active_leaf_buffer_ptr);
-            // The mask attached to the condition i.e. the mask to apply on the
-            // active node bitmap iif. the condition is true.
-            const auto mask = hn::Set(d, item.leaf_mask);
-            const auto new_active =
-                hn::IfThenElse(hn::PromoteMaskTo(d, df, comparison),
-                               hn::And(active, mask), active);
-
-            hn::StoreU(new_active, d, active_leaf_buffer_ptr);
-          } else {
+#if HWY_ARCH_ARM
+          if (max_feature_value < item.threshold) {
             break;
           }
+#endif
+          const auto threshold = hn::Set(df, item.threshold);
+          const auto comparison = hn::Ge(feature_values, threshold);
+#if !HWY_ARCH_ARM
+          if (hn::AllFalse(df, comparison)) {
+            break;
+          }
+#endif
+          const size_t offset =
+              static_cast<size_t>(item.tree_idx) * kNumParallelExamples;
+          auto* active_leaf_buffer_ptr = &active_leaf_buffer[offset];
+          auto active = hn::LoadU(d, active_leaf_buffer_ptr);
+          const auto mask = hn::Set(d, item.leaf_mask);
+          const auto new_active =
+              hn::IfThenElse(hn::PromoteMaskTo(d, df, comparison),
+                             hn::And(active, mask), active);
+          hn::StoreU(new_active, d, active_leaf_buffer_ptr);
         }
       }
       for (const auto& contains_condition :
