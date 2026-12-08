@@ -116,6 +116,8 @@ class FileInputByteStream
   absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) {
     return stream_->ReadExactly(buffer, num_read);
   }
+  // See "utils::FileInputByteStream::Seek".
+  absl::Status Seek(int64_t offset) { return stream_->Seek(offset); }
   absl::Status Close() { return stream_->Close(); }
 
  private:

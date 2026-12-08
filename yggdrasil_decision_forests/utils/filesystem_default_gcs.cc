@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -27,7 +28,9 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
+#include "google/cloud/status.h"
 #include "google/cloud/storage/client.h"
+#include "google/cloud/storage/download_options.h"
 #include "yggdrasil_decision_forests/utils/bytestream.h"
 #include "yggdrasil_decision_forests/utils/filesystem_default.h"
 #include "yggdrasil_decision_forests/utils/filesystem_interface.h"
@@ -69,10 +72,14 @@ class FileInputByteStream
   absl::Status Open(absl::string_view path) override;
   absl::StatusOr<int> ReadUpTo(char* buffer, int max_read) override;
   absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) override;
+  // Opens the object again from the offset.
+  absl::Status Seek(int64_t offset) override;
   absl::Status Close() override;
 
  private:
   ::google::cloud::storage::ObjectReadStream gcs_stream_;
+  std::string path_;
+  bool eof_ = false;
 };
 
 class FileOutputByteStream
@@ -88,6 +95,8 @@ class FileOutputByteStream
 
 absl::Status FileInputByteStream::Open(absl::string_view path) {
   ASSIGN_OR_RETURN(const auto cloud_path, GetGCSPath(path));
+  path_ = std::string(path);
+  eof_ = false;
   gcs_stream_ = GetGCSClient().ReadObject(cloud_path.bucket, cloud_path.object);
   if (!gcs_stream_.status().ok()) {
     return absl::Status(
@@ -104,6 +113,9 @@ absl::Status FileInputByteStream::Open(absl::string_view path) {
 }
 
 absl::StatusOr<int> FileInputByteStream::ReadUpTo(char* buffer, int max_read) {
+  if (eof_) {
+    return 0;
+  }
   gcs_stream_.read(buffer, max_read);
   if (gcs_stream_.bad()) {
     return absl::Status(absl::StatusCode::kUnknown, "Failed to read chunk");
@@ -113,6 +125,9 @@ absl::StatusOr<int> FileInputByteStream::ReadUpTo(char* buffer, int max_read) {
 
 absl::StatusOr<bool> FileInputByteStream::ReadExactly(char* buffer,
                                                       int num_read) {
+  if (eof_) {
+    return num_read == 0;
+  }
   gcs_stream_.read(buffer, num_read);
   const auto read_count = gcs_stream_.gcount();
   if (gcs_stream_.bad() || (read_count > 0 && read_count < num_read)) {
@@ -121,8 +136,43 @@ absl::StatusOr<bool> FileInputByteStream::ReadExactly(char* buffer,
   return read_count > 0 || num_read == 0;
 }
 
+absl::Status FileInputByteStream::Seek(const int64_t offset) {
+  if (offset < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Invalid negative offset ", offset));
+  }
+  ASSIGN_OR_RETURN(const auto cloud_path, GetGCSPath(path_));
+  gcs_stream_.Close();
+  eof_ = false;
+  gcs_stream_ = GetGCSClient().ReadObject(
+      cloud_path.bucket, cloud_path.object,
+      ::google::cloud::storage::ReadFromOffset(offset));
+  if (offset > 0 &&
+      gcs_stream_.status().code() == ::google::cloud::StatusCode::kOutOfRange) {
+    gcs_stream_.Close();
+    eof_ = true;
+    return absl::OkStatus();
+  }
+  if (!gcs_stream_.status().ok()) {
+    return absl::Status(
+        absl::StatusCode::kUnknown,
+        absl::StrCat("Failed to seek ", path_, " to ", offset, " with error ",
+                     gcs_stream_.status().message()));
+  }
+  if (gcs_stream_.bad()) {
+    return absl::Status(
+        absl::StatusCode::kUnknown,
+        absl::StrCat("Failed to seek ", path_, " to ", offset, " with error:",
+                     std::strerror(errno)));
+  }
+  return absl::OkStatus();
+}
+
 absl::Status FileInputByteStream::Close() {
   gcs_stream_.Close();
+  if (eof_) {
+    return absl::OkStatus();
+  }
   if (gcs_stream_.bad()) {
     return absl::Status(absl::StatusCode::kUnknown, "Failed to close file");
   }

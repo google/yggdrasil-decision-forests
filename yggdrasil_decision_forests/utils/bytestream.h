@@ -18,6 +18,7 @@
 #ifndef YGGDRASIL_DECISION_FORESTS_UTILS_BYTESTREAM_H_
 #define YGGDRASIL_DECISION_FORESTS_UTILS_BYTESTREAM_H_
 
+#include <cstdint>
 #include <string>
 
 #include "absl/status/status.h"
@@ -58,6 +59,13 @@ class InputByteStream {
 class FileInputByteStream : public InputByteStream {
  public:
   virtual absl::Status Open(absl::string_view path) = 0;
+
+  // Moves the stream to the absolute position "offset" (in bytes from the
+  // beginning of the file): the next read starts at this position. Reading
+  // after the end of the file reads nothing.
+  virtual absl::Status Seek(int64_t offset) {
+    return absl::UnimplementedError("Seek is not implemented");
+  }
 };
 
 // Wraps a InputByteStream around a absl::string_view.

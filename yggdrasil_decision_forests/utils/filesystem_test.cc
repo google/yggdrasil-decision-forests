@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #endif
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,23 @@ TEST(Filesystem, Override) {
   EXPECT_EQ(GetContent(file_path).value(), "b");
 }
 
+TEST(Filesystem, AppendContent) {
+  const auto file_path =
+      JoinPath(yggdrasil_decision_forests::test::TmpDirectory(), "append.txt");
+  // Created by the first append.
+  EXPECT_OK(AppendContent(file_path, "a,b\n"));
+  EXPECT_EQ(GetContent(file_path).value(), "a,b\n");
+  EXPECT_OK(AppendContent(file_path, "1,2\n"));
+  EXPECT_OK(AppendContent(file_path, ""));
+  EXPECT_OK(AppendContent(file_path, {}));
+  EXPECT_OK(AppendContent(file_path, "3,4\n"));
+  EXPECT_EQ(GetContent(file_path).value(), "a,b\n1,2\n3,4\n");
+  // After a full write.
+  EXPECT_OK(SetContent(file_path, "c\n"));
+  EXPECT_OK(AppendContent(file_path, "5\n"));
+  EXPECT_EQ(GetContent(file_path).value(), "c\n5\n");
+}
+
 TEST(Filesystem, LargeContent) {
   auto file_path =
       JoinPath(yggdrasil_decision_forests::test::TmpDirectory(), "file.txt");
@@ -178,6 +196,39 @@ TEST(Filesystem, ReadExactly) {
     EXPECT_FALSE(input_handle->ReadExactly(buffer, 9).ok());
     EXPECT_OK(input_handle->Close());
   }
+}
+
+TEST(Filesystem, Seek) {
+  const std::string file_path = JoinPath(
+      yggdrasil_decision_forests::test::TmpDirectory(), "seek_file.txt");
+  // Larger than the buffers of the streams.
+  std::string content(3 << 20, 0);
+  for (int i = 0; i < content.size(); i++) {
+    content[i] = static_cast<char>((i * 7) % 251);
+  }
+  EXPECT_OK(SetContent(file_path, content));
+
+  auto input_handle = OpenInputFile(file_path).value();
+  std::string buffer(16, 0);
+  // Forward, backward, within the buffered data, and back to the start.
+  for (const int64_t offset : {int64_t{2} << 20, int64_t{100}, int64_t{101},
+                               int64_t{(3 << 20) - 16}, int64_t{0}}) {
+    SCOPED_TRACE(offset);
+    EXPECT_OK(input_handle->Seek(offset));
+    EXPECT_TRUE(input_handle->ReadExactly(buffer.data(), 16).value());
+    EXPECT_EQ(buffer, content.substr(offset, 16));
+  }
+  // At and after the end of the file: nothing to read.
+  EXPECT_OK(input_handle->Seek(content.size()));
+  EXPECT_FALSE(input_handle->ReadExactly(buffer.data(), 16).value());
+  EXPECT_OK(input_handle->Seek(content.size() + 100));
+  EXPECT_EQ(input_handle->ReadUpTo(buffer.data(), 16).value(), 0);
+  // Back from the end of the file.
+  EXPECT_OK(input_handle->Seek(10));
+  EXPECT_EQ(input_handle->ReadUpTo(buffer.data(), 4).value(), 4);
+  EXPECT_EQ(buffer.substr(0, 4), content.substr(10, 4));
+  EXPECT_FALSE(input_handle->Seek(-1).ok());
+  EXPECT_OK(input_handle->Close());
 }
 
 TEST(Filesystem, FileIOHelper) {

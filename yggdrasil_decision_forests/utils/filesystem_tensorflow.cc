@@ -24,6 +24,7 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
 #include "yggdrasil_decision_forests/utils/protobuf.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
@@ -66,6 +67,17 @@ std::string GetBasename(absl::string_view path) {
 
 std::string GetDirname(absl::string_view path) {
   return Interface().GetDirname(path);
+}
+
+absl::Status AppendContent(absl::string_view path, absl::string_view content) {
+  // No appends: the file is read and written again.
+  ASSIGN_OR_RETURN(const bool exists, FileExists(path));
+  std::string all;
+  if (exists) {
+    ASSIGN_OR_RETURN(all, GetContent(path));
+  }
+  absl::StrAppend(&all, content);
+  return SetContent(path, all);
 }
 
 absl::Status SetImmutable(absl::string_view path) { return absl::OkStatus(); }

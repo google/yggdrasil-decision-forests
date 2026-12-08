@@ -17,6 +17,7 @@
 #ifndef YGGDRASIL_DECISION_FORESTS_UTILS_FILESYSTEM_DEFAULT_H_
 #define YGGDRASIL_DECISION_FORESTS_UTILS_FILESYSTEM_DEFAULT_H_
 
+#include <cstdint>
 #include <fstream>
 #include <initializer_list>
 #include <memory>
@@ -57,6 +58,7 @@ class STLFileInputByteStream
   absl::Status Open(absl::string_view path) override;
   absl::StatusOr<int> ReadUpTo(char* buffer, int max_read) override;
   absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) override;
+  absl::Status Seek(int64_t offset) override;
   absl::Status Close() override;
 
  private:
@@ -154,6 +156,8 @@ class FileInputByteStream
   absl::Status Open(absl::string_view path);
   absl::StatusOr<int> ReadUpTo(char* buffer, int max_read) override;
   absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) override;
+  // See "utils::FileInputByteStream::Seek".
+  absl::Status Seek(int64_t offset);
   absl::Status Close() override;
 
  private:

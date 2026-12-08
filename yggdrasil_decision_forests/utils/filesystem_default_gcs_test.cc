@@ -71,6 +71,41 @@ TEST(Filesystem, WritingAndReadingFiles) {
   EXPECT_EQ(content, read_content);
 }
 
+TEST(Filesystem, Seek) {
+  auto file_path = absl::StrCat("gs://", kTestBucket, "/dir/dir/seek.txt");
+  const std::string content = "0123456789";
+
+  ::file::FileOutputByteStream output_handle;
+  EXPECT_OK(output_handle.Open(file_path));
+  EXPECT_OK(output_handle.Write(content));
+  EXPECT_OK(output_handle.Close());
+
+  ::file::FileInputByteStream input_handle;
+  EXPECT_OK(input_handle.Open(file_path));
+  std::string buffer(3, 0);
+  EXPECT_OK(input_handle.Seek(6));
+  EXPECT_TRUE(input_handle.ReadExactly(buffer.data(), 3).value());
+  EXPECT_EQ(buffer, "678");
+  EXPECT_OK(input_handle.Seek(2));
+  EXPECT_TRUE(input_handle.ReadExactly(buffer.data(), 3).value());
+  EXPECT_EQ(buffer, "234");
+  // At and after the end of the file: nothing to read.
+  EXPECT_OK(input_handle.Seek(content.size()));
+  EXPECT_FALSE(input_handle.ReadExactly(buffer.data(), 3).value());
+  EXPECT_EQ(input_handle.ReadUpTo(buffer.data(), 3).value(), 0);
+  EXPECT_OK(input_handle.Seek(content.size() + 100));
+  EXPECT_EQ(input_handle.ReadUpTo(buffer.data(), 3).value(), 0);
+  EXPECT_FALSE(input_handle.ReadExactly(buffer.data(), 3).value());
+  // Back from the end of the file.
+  EXPECT_OK(input_handle.Seek(0));
+  EXPECT_TRUE(input_handle.ReadExactly(buffer.data(), 3).value());
+  EXPECT_EQ(buffer, "012");
+  // Close succeeds after seeking to EOF (and after an invalid Seek(-1)).
+  EXPECT_OK(input_handle.Seek(content.size()));
+  EXPECT_FALSE(input_handle.Seek(-1).ok());
+  EXPECT_OK(input_handle.Close());
+}
+
 TEST(Filesystem, ReadingNonExistingFile) {
   const auto uuid = ::yggdrasil_decision_forests::utils::GenUniqueId();
   const std::string path =

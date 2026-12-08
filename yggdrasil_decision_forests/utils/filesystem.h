@@ -45,6 +45,13 @@ absl::StatusOr<std::string> GetContent(absl::string_view path);
 // Sets the content of a file.
 absl::Status SetContent(absl::string_view path, absl::string_view content);
 
+// Appends "content" to a file, created if it does not exist. The cost is the
+// size of "content", not of the file, except with the file systems without
+// appends (the TensorFlow one, and GCS with the default one) where the file is
+// read and written again. If an error is returned, a part of "content" may have
+// been appended.
+absl::Status AppendContent(absl::string_view path, absl::string_view content);
+
 // Takes ownership and closes a file at destruction.
 template <typename FileStream>
 class GenericFileCloser {

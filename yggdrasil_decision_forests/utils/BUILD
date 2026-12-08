@@ -120,6 +120,7 @@ cc_library_ydf(
         ":status_macros",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/strings",
+        "@google_cloud_cpp//:common",
         "@google_cloud_cpp//:storage",
     ],
     alwayslink = 1,

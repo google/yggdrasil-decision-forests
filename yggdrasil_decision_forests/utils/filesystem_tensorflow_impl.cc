@@ -83,6 +83,7 @@ class FileInputByteStream
   absl::Status Open(absl::string_view path) override;
   absl::StatusOr<int> ReadUpTo(char* buffer, int max_read) override;
   absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) override;
+  absl::Status Seek(int64_t offset) override;
   absl::Status Close() override;
 
  private:
@@ -144,6 +145,16 @@ absl::StatusOr<bool> FileInputByteStream::ReadExactly(char* buffer,
   offset_ += result.size();
   std::memcpy(buffer, result.data(), result.size());
   return true;
+}
+
+absl::Status FileInputByteStream::Seek(const int64_t offset) {
+  if (offset < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Invalid negative offset ", offset));
+  }
+  // The reads are at an offset of the random access file.
+  offset_ = offset;
+  return absl::OkStatus();
 }
 
 absl::Status FileInputByteStream::Close() {

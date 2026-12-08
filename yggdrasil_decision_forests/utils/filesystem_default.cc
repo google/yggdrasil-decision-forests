@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -38,6 +39,7 @@
 #include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/optional.h"
+#include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/filesystem_interface.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
@@ -109,6 +111,21 @@ absl::StatusOr<bool> STLFileInputByteStream::ReadExactly(char* buffer,
     return absl::Status(absl::StatusCode::kUnknown, "Failed to read chunk");
   }
   return read_count > 0 || num_read == 0;
+}
+
+absl::Status STLFileInputByteStream::Seek(const int64_t offset) {
+  if (offset < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Invalid negative offset ", offset));
+  }
+  // Clears the end-of-file flag of a previous read.
+  file_stream_.clear();
+  file_stream_.seekg(offset, std::ios::beg);
+  if (file_stream_.fail()) {
+    return absl::Status(absl::StatusCode::kUnknown,
+                        absl::StrCat("Failed to seek to ", offset));
+  }
+  return absl::OkStatus();
 }
 
 absl::Status STLFileInputByteStream::Close() {
@@ -309,6 +326,9 @@ absl::StatusOr<bool> FileInputByteStream::ReadExactly(char* buffer,
   return stream_->ReadExactly(buffer, num_read);
 }
 
+absl::Status FileInputByteStream::Seek(const int64_t offset) {
+  return stream_->Seek(offset);
+}
 absl::Status FileInputByteStream::Close() { return stream_->Close(); }
 
 absl::Status FileOutputByteStream::Open(absl::string_view path) {
@@ -459,6 +479,35 @@ std::string GetDirname(absl::string_view path) {
     LOG(ERROR) << "Error parsing dirname of " << path << ": " << e.what();
     return "";
   }
+}
+
+absl::Status AppendContent(absl::string_view path, absl::string_view content) {
+  if (::yggdrasil_decision_forests::utils::filesystem::HasGCSImplementation() &&
+      ::yggdrasil_decision_forests::utils::filesystem::GCSPath::Parse(path)
+          .has_value()) {
+    // No appends on GCS: the file is read and written again.
+    ASSIGN_OR_RETURN(const bool exists, FileExists(path));
+    std::string all;
+    if (exists) {
+      ASSIGN_OR_RETURN(all, GetContent(path));
+    }
+    absl::StrAppend(&all, content);
+    return SetContent(path, all);
+  }
+  std::ofstream stream(std::string(path), std::ios::binary | std::ios::app);
+  if (!stream.is_open()) {
+    return absl::UnknownError(
+        absl::StrCat("Failed to open ", path,
+                     " for appending with error:", std::strerror(errno)));
+  }
+  if (!content.empty()) {
+    stream.write(content.data(), content.size());
+  }
+  stream.close();
+  if (stream.fail()) {
+    return absl::UnknownError(absl::StrCat("Failed to append to ", path));
+  }
+  return absl::OkStatus();
 }
 
 absl::Status SetImmutable(absl::string_view path) { return absl::OkStatus(); }
