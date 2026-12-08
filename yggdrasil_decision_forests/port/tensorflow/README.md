@@ -1,6 +1,4 @@
-# YDF-TF source
-
-This folder contains the source code of the YDF-TF package.
+# YDF for TensorFlow (YDF-TF)
 
 > **YDF-TF** provides the TensorFlow ops required for interoperability between
 > **YDF** and **TensorFlow**. It is necessary for exporting YDF models to
@@ -16,7 +14,7 @@ avoid issues caused by binary incompatibility.
 
 ## Installation
 
-Install from [PyPI](https://pypi.org/project/ydf-tf) with
+Install from [PyPI](https://pypi.org/project/ydf-tf) with:
 
 ```bash
 pip install ydf-tf
@@ -24,8 +22,9 @@ pip install ydf-tf
 
 ## Building
 
-Run `./build_pip_pkg.sh` (Linux) or `./build_pip_pkg_macos.sh` (macOS) to build
-the package locally. See the content of these scripts for customization options.
+Run `./tools/release.sh` (Linux x86_64 or macOS arm64) from
+`yggdrasil_decision_forests/port/tensorflow/` to build and test the wheel
+locally. See the header of `tools/release.sh` for customization options.
 
 ## Versioning
 
@@ -34,6 +33,12 @@ exactly pinned to the corresponding TensorFlow version. In rare cases,
 post-releases might be used for critical bug / compilation fixes.
 
 ### Changelog
+
+#### YDF-TF 2.22.0
+
+*   Support for TensorFlow 2.22.0 (Python 3.10–3.14).
+*   Build wheels with Bazel's `py_wheel` and hermetic toolchains
+    (`manylinux_2_27_x86_64` and `macosx_12_0_arm64`).
 
 #### YDF-TF 2.21.0.post1
 

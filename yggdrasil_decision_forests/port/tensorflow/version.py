@@ -12,17 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Smoke test for the ydf_tf package. Requires ydf >= 0.15.0."""
+"""Version of the YDF-TF pip package.
 
-import tempfile
-import numpy as np
-import ydf
+YDF-TF versions match the TensorFlow version they are compiled against.
+Set `post_release` (e.g. "post1") only for rebuilds/fixes of the same
+TensorFlow version.
+"""
 
-dataset = {
-    "f1": np.array([1, 2, 3, 4] * 100),
-    "f2": np.array(["red", "blue", "blue", "red"] * 100),
-    "label": np.array(["X", "Y", "X", "X"] * 100),
-}
-
-model = ydf.GradientBoostedTreesLearner(label="label").train(dataset)
-model.to_tensorflow_saved_model(tempfile.gettempdir(), mode="tf")
+tf_version = "2.22.0"
+post_release = ""

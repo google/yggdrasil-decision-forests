@@ -2,6 +2,7 @@ module(
     name = "ydf_tf",
 )
 
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.27")
 bazel_dep(name = "rules_python", version = "2.4.5")
 bazel_dep(name = "yggdrasil_decision_forests", version = "1.12.0", repo_name = "ydf_cc")
@@ -10,10 +11,26 @@ local_path_override(
     path = "../../../",
 )
 
-# Hermetic Python toolchains (python-build-standalone), e.g. to create the
-# virtual environments of the packaging scripts with
-#   bazel run @rules_python//python/bin:python \
-#     --@rules_python//python/config_settings:python_version=3.X -- -m venv <dir>
+# Hermetic C++ toolchain for Linux x86_64: LLVM (Clang) with an Ubuntu 18.04
+# sysroot (glibc 2.27, libstdc++ of GCC 8). The binaries only depend on glibc
+# <= 2.27, so the wheels are manylinux_2_27 compatible when built on any Linux
+# host, without a manylinux Docker image. See .bazelrc for the configuration.
+#
+# Not on the BCR yet (except release candidates). The commit is the one used by
+# JAX and YDF.
+bazel_dep(name = "rules_ml_toolchain")
+archive_override(
+    module_name = "rules_ml_toolchain",
+    integrity = "sha256-9+4rpwQMv77PxA+AGMWpwcjioakWHi4nJ7UQ0iPHrJo=",
+    strip_prefix = "rules_ml_toolchain-3a4df0c8e9e51687ac4c62c793a00a27286e5e83",
+    urls = ["https://github.com/google-ml-infra/rules_ml_toolchain/archive/3a4df0c8e9e51687ac4c62c793a00a27286e5e83.tar.gz"],
+)
+
+register_toolchains("@rules_ml_toolchain//cc:linux_x86_64_linux_x86_64")
+
+# Hermetic Python toolchains (python-build-standalone), used to package the
+# wheel and create virtual environments for testing the wheel across all
+# supported Python versions (see tools/release.sh).
 # The C++ op itself does not depend on Python.
 PYTHON_VERSIONS = [
     "3.10",
@@ -23,18 +40,28 @@ PYTHON_VERSIONS = [
     "3.14",
 ]
 
+DEFAULT_PYTHON_VERSION = "3.12"
+
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 
 [
     python.toolchain(
-        is_default = python_version == "3.12",
+        is_default = python_version == DEFAULT_PYTHON_VERSION,
         python_version = python_version,
     )
     for python_version in PYTHON_VERSIONS
 ]
 
-# Must match the Abseil and Protobuf version used by the Tensorflow version you're compiling for.
-# The current value is set for TF 2.22.0
+# uv toolchain for the `lock` rule (see BUILD).
+uv = use_extension(
+    "@rules_python//python/uv:uv.bzl",
+    "uv",
+    dev_dependency = True,
+)
+uv.configure(version = "0.13.6")
+
+# Must match the Abseil and Protobuf versions used by the TensorFlow version
+# configured in version.py. Currently set for TensorFlow 2.22.0.
 bazel_dep(name = "abseil-cpp", version = "20260526.0", repo_name = "com_google_absl")
 bazel_dep(name = "protobuf", version = "31.1", repo_name = "com_google_protobuf")
 single_version_override(
@@ -48,4 +75,14 @@ single_version_override(
 )
 
 tf_ext = use_extension("@ydf_cc//third_party:tf_downloader.bzl", "tf_downloaded_header_extension")
+tf_ext.configure(version_file = "//:version.py")
 use_repo(tf_ext, "local_config_tf")
+
+ydf_tf_wheel_config = use_repo_rule("//tools:wheel_config.bzl", "ydf_tf_wheel_config")
+
+ydf_tf_wheel_config(
+    name = "ydf_tf_wheel_config",
+    cc_build_file = "@ydf_cc//yggdrasil_decision_forests:BUILD",
+    python_versions = PYTHON_VERSIONS,
+    version_file = "//:version.py",
+)

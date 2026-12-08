@@ -30,6 +30,17 @@ cc_binary(
     deps = [":kernel_and_op"],
 )
 
+filegroup(
+    name = "wheel_files",
+    srcs = [
+        "__init__.py",
+        "api.py",
+        "inference.so",
+        "op.py",
+        "op_dynamic.py",
+    ],
+)
+
 py_library_ydf(
     name = "ydf_tf",
     srcs = ["__init__.py"],
