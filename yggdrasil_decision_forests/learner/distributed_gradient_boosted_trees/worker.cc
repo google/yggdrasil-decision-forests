@@ -422,7 +422,8 @@ void DistributedGradientBoostedTreesWorker::MaybeSimulateFailure(
     const proto::WorkerRequest& request) {
   const auto request_type = request.type_case();
   const int num_iter_without_failure = 8;
-  if (iter_idx_ < num_iter_without_failure) {
+  const int iter_idx = iter_idx_;
+  if (iter_idx < num_iter_without_failure) {
     return;
   }
 
@@ -430,7 +431,7 @@ void DistributedGradientBoostedTreesWorker::MaybeSimulateFailure(
   std::vector<int> possible_request_ids{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17};
 
   const int target_request_type =
-      possible_request_ids[(iter_idx_ * NumWorkers() + WorkerIdx()) %
+      possible_request_ids[(iter_idx * NumWorkers() + WorkerIdx()) %
                            possible_request_ids.size()];
 
   if (target_request_type == request_type) {
@@ -443,12 +444,14 @@ void DistributedGradientBoostedTreesWorker::MaybeSimulateFailure(
       return;
     }
 
-    if (debug_forced_failure_.find(request_type) ==
-        debug_forced_failure_.end()) {
-      debug_forced_failure_.insert(request_type);
+    // Several requests of the same type can be processed concurrently (e.g.
+    // the "GetSplitValue" requests from all the other workers). Only one of
+    // them simulates the failure.
+    utils::concurrency::MutexLock lock(mutex_debug_forced_failure_);
+    if (debug_forced_failure_.insert(request_type).second) {
       LOG(WARNING) << "[!!!!!] Simulate the failure and restart of worker #"
                    << WorkerIdx() << " on message " << request_type
-                   << " and iteration " << iter_idx_;
+                   << " and iteration " << iter_idx;
 
       // Reset the worker to its initial state.
       received_initial_predictions_ = false;
@@ -1266,7 +1269,7 @@ absl::Status DistributedGradientBoostedTreesWorker::RestoreCheckpoint(
     const proto::WorkerRequest::RestoreCheckpoint& request,
     proto::WorkerResult::RestoreCheckpoint* answer) {
   LOG(INFO) << "Restore checkpoint to iter " << request.iter_idx() << " (was "
-            << iter_idx_ << " before)";
+            << iter_idx_.load() << " before)";
 
   if (request.num_weak_models() < 0) {
     return absl::InternalError(absl::Substitute(

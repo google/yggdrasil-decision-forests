@@ -245,8 +245,10 @@ class DistributedGradientBoostedTreesWorker
       dataset_;
 
   // Current training iteration. -1 before the training starts. Updated during
-  // training.
-  int iter_idx_ = -1;
+  // training. Atomic because "MaybeSimulateFailure" can reset it while other
+  // requests (e.g. concurrent "GetSplitValue" requests from other workers) read
+  // it.
+  std::atomic<int> iter_idx_{-1};
 
   // Unique identifier of the current iteration. Updated during training.
   std::string iter_uid_;
@@ -315,7 +317,13 @@ class DistributedGradientBoostedTreesWorker
 
   // List of worker request (i.e. proto::WorkerRequest::k*) where an failure was
   // already simulate. Only for unit testing.
-  std::unordered_set<int> debug_forced_failure_;
+  //
+  // "MaybeSimulateFailure" runs at the start of every request, and requests
+  // are processed concurrently (e.g. the "GetSplitValue" requests sent by all
+  // the other workers during "ShareSplits"), so the set is guarded by a mutex.
+  utils::concurrency::Mutex mutex_debug_forced_failure_;
+  std::unordered_set<int> debug_forced_failure_
+      GUARDED_BY(mutex_debug_forced_failure_);
 
   // Working threads. Initialized during the "setup" stage.
   std::unique_ptr<utils::concurrency::ThreadPool> thread_pool_;
