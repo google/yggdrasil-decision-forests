@@ -37,6 +37,7 @@ namespace {
 
 using ::testing::TestWithParam;
 using yggdrasil_decision_forests::test::DataRootDirectory;
+using yggdrasil_decision_forests::test::StatusIs;
 
 std::string HelloPath() {
   return file::JoinPath(
@@ -182,6 +183,34 @@ TEST(RawInflate, ExceedBuffer) {
   ASSERT_OK(
       Inflate(compressed_data, &output, &working_buffer, /*raw_deflate=*/true));
   EXPECT_EQ(output, raw_data);
+}
+
+TEST(RawInflate, MaxOutputSize) {
+  // Larger than the working buffer.
+  const std::string raw_data(5000, 'a');
+
+  auto raw_stream = std::make_unique<StringOutputByteStream>();
+  auto stream = GZipOutputByteStream::Create(raw_stream.get(), 8, 1024 * 1024,
+                                             /*raw_deflate=*/true)
+                    .value();
+  ASSERT_OK(stream->Write(raw_data));
+  ASSERT_OK(stream->Close());
+  ASSERT_OK(raw_stream->Close());
+  const std::string compressed_data(raw_stream->ToString());
+
+  std::string working_buffer(1024, 0);
+
+  std::string output;
+  ASSERT_OK(Inflate(compressed_data, &output, &working_buffer,
+                    /*raw_deflate=*/true, /*max_output_size=*/5000));
+  EXPECT_EQ(output, raw_data);
+
+  std::string truncated_output;
+  EXPECT_THAT(Inflate(compressed_data, &truncated_output, &working_buffer,
+                      /*raw_deflate=*/true, /*max_output_size=*/4999),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "larger than the limit of 4999 bytes"));
+  EXPECT_LE(truncated_output.size(), 4999);
 }
 
 }  // namespace

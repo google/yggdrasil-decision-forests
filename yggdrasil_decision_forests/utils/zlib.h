@@ -102,9 +102,11 @@ class GZipOutputByteStream : public utils::OutputByteStream {
   bool deflate_stream_is_allocated_ = false;
 };
 
-// Inflates (i.e. decompress) "input" and appends it to "output".
+// Inflates (i.e. decompress) "input" and appends it to "output". Fails if the
+// decompressed data is larger than "max_output_size" bytes.
 absl::Status Inflate(absl::string_view input, std::string* output,
-                     std::string* working_buffer, bool raw_deflate = false);
+                     std::string* working_buffer, bool raw_deflate = false,
+                     size_t max_output_size = 200 * 1024 * 1024);
 
 // Returns true if the given magic number corresponds to a gzip-compressed file.
 bool IsGZipMagicNumber(std::array<char, 2> magic_number);

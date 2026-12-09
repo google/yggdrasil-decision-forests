@@ -244,7 +244,8 @@ absl::Status GZipOutputByteStream::CloseInflateStream() {
 }
 
 absl::Status Inflate(absl::string_view input, std::string* output,
-                     std::string* working_buffer, bool raw_deflate) {
+                     std::string* working_buffer, bool raw_deflate,
+                     size_t max_output_size) {
   if (working_buffer->size() < 1024) {
     return absl::InvalidArgumentError(
         "worker buffer should be at least 1024 bytes");
@@ -269,6 +270,12 @@ absl::Status Inflate(absl::string_view input, std::string* output,
       return absl::InternalError(absl::StrCat("Internal error", zlib_error));
     }
     const size_t produced_bytes = working_buffer->size() - stream.avail_out;
+    if (stream.total_out > max_output_size) {
+      inflateEnd(&stream);
+      return absl::InvalidArgumentError(
+          absl::StrCat("The decompressed data is larger than the limit of ",
+                       max_output_size, " bytes"));
+    }
     if (produced_bytes != 0) {
       absl::StrAppend(
           output, absl::string_view{working_buffer->data(), produced_bytes});
