@@ -354,6 +354,7 @@ template <typename Model,
 inline void PredictHelperMultiDimensionFromSingleDimensionTrees(
     const Model& model, const typename Model::ExampleSet& examples,
     int num_examples, std::vector<float>* predictions) {
+  utils::usage::OnInference(num_examples, model.metadata);
   predictions->assign(num_examples * model.num_classes, 0.f);
   float* cur_predictions = &(*predictions)[0];
   for (int example_idx = 0; example_idx < num_examples; ++example_idx) {
