@@ -460,6 +460,14 @@ absl::StatusOr<SplitSearchResult> FindBestConditionClassification(
 
     case dataset::proto::ColumnType::DISCRETIZED_NUMERICAL: {
       if (!NumericalAxisAlignedSplitsEnabled(dt_config)) {
+        LOG_FIRST_N(WARNING, 1)
+            << "DISCRETIZED_NUMERICAL features are ignored during training "
+               "because axis-aligned numerical splits are disabled and oblique "
+               "splits do not yet support them. To use these features, disable "
+               "oblique splits or do not discretize numerical features. If you "
+               "are mixing NUMERICAL and DISCRETIZED_NUMERICAL features with "
+               "sparse oblique splits, consider enabling "
+               "`include_axis_aligned_splits`.";
         return SplitSearchResult::kNoBetterSplitFound;
       }
 
@@ -660,6 +668,14 @@ absl::StatusOr<SplitSearchResult> FindBestConditionRegressionHessianGain(
 
     case dataset::proto::ColumnType::DISCRETIZED_NUMERICAL: {
       if (!NumericalAxisAlignedSplitsEnabled(dt_config)) {
+        LOG_FIRST_N(WARNING, 1)
+            << "DISCRETIZED_NUMERICAL features are ignored during training "
+               "because axis-aligned numerical splits are disabled and oblique "
+               "splits do not yet support them. To use these features, disable "
+               "oblique splits or do not discretize numerical features. If you "
+               "are mixing NUMERICAL and DISCRETIZED_NUMERICAL features with "
+               "sparse oblique splits, consider enabling "
+               "`include_axis_aligned_splits`.";
         return SplitSearchResult::kNoBetterSplitFound;
       }
 
@@ -902,6 +918,14 @@ absl::StatusOr<SplitSearchResult> FindBestConditionRegression(
 
     case dataset::proto::ColumnType::DISCRETIZED_NUMERICAL: {
       if (!NumericalAxisAlignedSplitsEnabled(dt_config)) {
+        LOG_FIRST_N(WARNING, 1)
+            << "DISCRETIZED_NUMERICAL features are ignored during training "
+               "because axis-aligned numerical splits are disabled and oblique "
+               "splits do not yet support them. To use these features, disable "
+               "oblique splits or do not discretize numerical features. If you "
+               "are mixing NUMERICAL and DISCRETIZED_NUMERICAL features with "
+               "sparse oblique splits, consider enabling "
+               "`include_axis_aligned_splits`.";
         return SplitSearchResult::kNoBetterSplitFound;
       }
 
