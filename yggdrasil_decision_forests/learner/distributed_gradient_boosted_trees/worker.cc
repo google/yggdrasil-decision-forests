@@ -535,13 +535,26 @@ DistributedGradientBoostedTreesWorker::InitializeTrainingWorkerMemory(
     weak_model.hessians.resize(dataset_->num_examples());
 
     if (spe_config.gbt().use_hessian_gain()) {
-      return absl::InternalError("Use hessian gain not implemented.");
+      weak_model.label_accessor_type =
+          distributed_decision_tree::LabelAccessorType::kHessianNumerical;
+      weak_model.label_accessor = std::make_unique<
+          distributed_decision_tree::RegressionHessianGainLabelAccessor>(
+          weak_model.gradients, weak_model.hessians, dataset_->weights(),
+          spe_config.gbt().l1_regularization(),
+          spe_config.gbt().l2_regularization(),
+          spe_config.gbt().l2_regularization_categorical(),
+          spe_config.gbt().min_sum_hessian_in_leaf(),
+          spe_config.gbt()
+              .decision_tree()
+              .internal()
+              .hessian_split_score_subtract_parent());
+    } else {
+      weak_model.label_accessor_type =
+          distributed_decision_tree::LabelAccessorType::kNumericalWithHessian;
+      weak_model.label_accessor = std::make_unique<
+          distributed_decision_tree::RegressionWithHessianLabelAccessor>(
+          weak_model.gradients, weak_model.hessians, dataset_->weights());
     }
-    weak_model.label_accessor_type =
-        distributed_decision_tree::LabelAccessorType::kNumericalWithHessian;
-    weak_model.label_accessor = std::make_unique<
-        distributed_decision_tree::RegressionWithHessianLabelAccessor>(
-        weak_model.gradients, weak_model.hessians, dataset_->weights());
   }
 
   // The "gradient_ref" is used by some methods to access the gradient+hessian
@@ -1406,6 +1419,11 @@ absl::Status DistributedGradientBoostedTreesWorker::CreateEvaluationCheckpoint(
   if (HasPendingValidationThread()) {
     RETURN_IF_ERROR(JoinValidationThread());
     *answer->add_validations() = validation_.evaluation;
+  }
+
+  if (request.checkpoint_dir().empty()) {
+    // Flush-only request (no checkpoint files written).
+    return absl::OkStatus();
   }
 
   // Export the worker predictions.

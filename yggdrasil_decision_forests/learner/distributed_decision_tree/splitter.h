@@ -154,8 +154,9 @@ absl::Status InitializerNumericalAccumulator(
     auto& label_stats = common.label_stats_per_open_node[node_idx];
     accumulator.num_examples_pos = label_stats.num_examples();
 
-    accumulator.best_score =
-        (*common.best_splits)[node_idx].condition.split_score();
+    accumulator.best_score = std::max<double>(
+        (*common.best_splits)[node_idx].condition.split_score(),
+        initializer.MinimumScore());
 
     accumulator.max_num_examples =
         accumulator.num_examples_pos - min_num_examples;
@@ -262,7 +263,9 @@ absl::Status FillNumericalAccumulator(
 
         // Enough examples?
         if (accumulator.num_examples_pos >= min_num_examples &&
-            accumulator.num_examples_pos <= accumulator.max_num_examples) {
+            accumulator.num_examples_pos <= accumulator.max_num_examples &&
+            accumulator_initializers[node_idx].IsValidSplit(accumulator.neg,
+                                                            accumulator.pos)) {
           const auto score =
               decision_tree::Score<>(accumulator_initializers[node_idx],
                                      accumulator.weighted_num_examples,
@@ -924,7 +927,8 @@ absl::Status InOrderRegressionAndCategoricalFeatureBuckets(
     for (int feature_value = 0; feature_value < num_feature_values;
          feature_value++) {
       const auto& bucket = example_bucket_set.items[feature_value];
-      feature_order[feature_value] = {bucket.label.value.Mean(), feature_value};
+      feature_order[feature_value] = {label_filler.BucketSortKey(bucket.label),
+                                      feature_value};
     }
 
     // Sort the bucket indices.

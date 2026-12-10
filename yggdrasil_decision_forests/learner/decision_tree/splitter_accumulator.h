@@ -832,6 +832,31 @@ struct LabelHessianNumericalScoreAccumulator {
     sum_weights -= weights;
   }
 
+  void ImportLabelStats(const proto::LabelStatistics& src) {
+    sum_gradient = src.regression_with_hessian().labels().sum();
+    sum_weights = src.regression_with_hessian().labels().count();
+    sum_hessian = src.regression_with_hessian().sum_hessian();
+  }
+
+  void ExportLabelStats(proto::LabelStatistics* dst) const {
+    auto* stats = dst->mutable_regression_with_hessian();
+    stats->mutable_labels()->set_sum(sum_gradient);
+    stats->mutable_labels()->set_count(sum_weights);
+    stats->set_sum_hessian(sum_hessian);
+  }
+
+  void Add(LabelHessianNumericalScoreAccumulator* dst) const {
+    dst->sum_gradient += sum_gradient;
+    dst->sum_hessian += sum_hessian;
+    dst->sum_weights += sum_weights;
+  }
+
+  void Sub(LabelHessianNumericalScoreAccumulator* dst) const {
+    dst->sum_gradient -= sum_gradient;
+    dst->sum_hessian -= sum_hessian;
+    dst->sum_weights -= sum_weights;
+  }
+
   template <typename T>
   void AddExample(const T gradient, const T hessian, const T weight) {
     sum_gradient += static_cast<double>(gradient) * weight;
@@ -1148,7 +1173,7 @@ struct LabelHessianNumericalOneValueBucket {
     const int8_t monotonic_direction_ = 0;
 
     // Constraints on the leaf.
-    const NodeConstraints& constraints_;
+    const NodeConstraints constraints_;
   };
 
   class Filler {
@@ -1737,6 +1762,15 @@ struct LabelHessianNumericalBucket {
     }
   }
 
+  void AddToBucket(LabelHessianNumericalBucket* dst) const {
+    dst->content.sum_gradient += content.sum_gradient;
+    dst->content.sum_hessian += content.sum_hessian;
+    if constexpr (weighted) {
+      dst->content.sum_weight += content.sum_weight;
+    }
+    dst->count += count;
+  }
+
   bool operator<(const LabelHessianNumericalBucket& other) const {
     return priority < other.priority;
   }
@@ -1823,7 +1857,7 @@ struct LabelHessianNumericalBucket {
     const int8_t monotonic_direction_ = 0;
 
     // Constraints on the leaf.
-    const NodeConstraints& constraints_;
+    const NodeConstraints constraints_;
   };
 
   class Filler {

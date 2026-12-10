@@ -88,7 +88,8 @@ typedef std::vector<SplitEvaluation> SplitEvaluationPerOpenNode;
 // Selection of a label accessor.
 enum class LabelAccessorType {
   kAutomatic,  // Select the label accessor matching the task.
-  kNumericalWithHessian
+  kNumericalWithHessian,
+  kHessianNumerical,
 };
 
 // Default logic to set the value of a leaf.
@@ -214,6 +215,10 @@ class TreeBuilder {
   // Applies a list of splits (one for each open node) to the tree structure.
   absl::StatusOr<NodeRemapping> ApplySplitToTree(
       const SplitPerOpenNode& splits);
+
+  // Finalizes all remaining open nodes as leaves (e.g., after reaching
+  // max_depth).
+  void FinalizeOpenNodesAsLeaves();
 
   // Creates a remapping of example->node that will close all the open nodes.
   //
