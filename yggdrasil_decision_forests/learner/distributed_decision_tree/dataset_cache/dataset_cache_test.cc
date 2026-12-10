@@ -15,6 +15,14 @@
 
 #include "yggdrasil_decision_forests/learner/distributed_decision_tree/dataset_cache/dataset_cache.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "absl/container/flat_hash_map.h"
@@ -42,6 +50,7 @@ namespace {
 
 using test::EqualsProto;
 using testing::ElementsAre;
+using testing::ElementsAreArray;
 
 class End2End : public ::testing::Test {
  public:
@@ -187,6 +196,91 @@ TEST_F(End2End, CategoricalInOrder) {
   EXPECT_EQ(histogram[0], 3);
   EXPECT_EQ(histogram[1], 15879 + 1257 /*missing*/);
   EXPECT_EQ(histogram[2], 1777);
+}
+
+// A categorical column with exactly 128 or 32,768 values is at the boundary of
+// the 1/2-byte and 2/4-byte integer encodings. The cache writer and the readers
+// must use the same encoding.
+TEST(CategoricalIntegerWidth, ValueCountAtEncodingBoundary) {
+  for (const int num_values : {128, 32768}) {
+    SCOPED_TRACE(num_values);
+    std::string csv = "c,label\n";
+    dataset::proto::DataSpecificationGuide guide;
+    auto* column_guide = guide.add_column_guides();
+    column_guide->set_column_name_pattern("^c$");
+    column_guide->set_type(dataset::proto::CATEGORICAL);
+    int num_examples = 0;
+    if (num_values == 128) {
+      // 127 items, each frequent enough to be in the dictionary (plus <OOD>).
+      const int num_items = num_values - 1;
+      num_examples = num_items * 10;
+      for (int i = 0; i < num_examples; i++) {
+        absl::StrAppend(&csv, "v", (i * 37) % num_items, ",", i % 3, "\n");
+      }
+    } else {
+      // Integerized categorical with max value 32,767 (32,768 unique values).
+      column_guide->mutable_categorial()->set_is_already_integerized(true);
+      const std::vector<int> sample_values = {0,   1,     127,          128,
+                                              255, 32766, num_values - 1};
+      num_examples = sample_values.size() * 10;
+      for (int i = 0; i < num_examples; i++) {
+        absl::StrAppend(&csv, sample_values[i % sample_values.size()], ",",
+                        i % 3, "\n");
+      }
+    }
+    const std::string csv_path = file::JoinPath(
+        test::TmpDirectory(), absl::StrCat("width_", num_values, ".csv"));
+    CHECK_OK(file::SetContent(csv_path, csv));
+    dataset::proto::DataSpecification data_spec;
+    dataset::CreateDataSpec(absl::StrCat("csv:", csv_path), false, guide,
+                            &data_spec);
+    ASSERT_EQ(data_spec.columns(0).categorical().number_of_unique_values(),
+              num_values);
+    dataset::VerticalDataset dataset;
+    CHECK_OK(LoadVerticalDataset(absl::StrCat("csv:", csv_path), data_spec,
+                                 &dataset));
+    const std::string sharded_path = absl::StrCat(
+        "csv:", file::JoinPath(test::TmpDirectory(),
+                               absl::StrCat("width_", num_values, ".csv@3")));
+    CHECK_OK(
+        SaveVerticalDataset(dataset, sharded_path,
+                            /*num_records_by_shard=*/num_examples / 3 + 1));
+
+    proto::CreateDatasetCacheConfig config;
+    config.set_label_column_idx(1);
+    distribute::proto::Config distribute_config;
+    distribute_config.set_implementation_key("MULTI_THREAD");
+    const std::string cache_path = file::JoinPath(
+        test::TmpDirectory(), absl::StrCat("width_cache_", num_values));
+    ASSERT_OK(CreateDatasetCacheFromShardedFiles(sharded_path, data_spec,
+                                                 nullptr, cache_path, config,
+                                                 distribute_config));
+
+    const auto& expected =
+        dataset.ColumnWithCast<dataset::VerticalDataset::CategoricalColumn>(0)
+            ->values();
+    for (const bool in_memory : {true, false}) {
+      SCOPED_TRACE(in_memory);
+      proto::DatasetCacheReaderOptions options;
+      options.add_features(0);
+      options.set_load_all_features(false);
+      options.set_load_cache_in_memory(in_memory);
+      const auto reader = DatasetCacheReader::Create(cache_path, options);
+      ASSERT_OK(reader.status());
+      auto iter_or = (*reader)->InOrderCategoricalFeatureValueIterator(0);
+      ASSERT_OK(iter_or.status());
+      auto& iter = *iter_or;
+      std::vector<int32_t> values;
+      while (true) {
+        ASSERT_OK(iter->Next());
+        const auto chunk = iter->Values();
+        if (chunk.empty()) break;
+        values.insert(values.end(), chunk.begin(), chunk.end());
+      }
+      ASSERT_OK(iter->Close());
+      EXPECT_THAT(values, ElementsAreArray(expected));
+    }
+  }
 }
 
 // Check an sorted numerical categorical column.

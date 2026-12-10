@@ -117,9 +117,12 @@ absl::Status SeparateCategoricalColumn(
     const dataset::VerticalDataset& dataset, absl::string_view path) {
   proto::CreateDatasetCacheConfig config;
   IntegerColumnWriter writer;
+  // Same maximum value (and therefore integer width) as the readers
+  // ("CacheMetadata.categorical.num_values") and as the caches created from a
+  // partial dataset cache.
   RETURN_IF_ERROR(writer.Open(
       path,
-      /*max_value=*/column_spec.categorical().number_of_unique_values() - 1));
+      /*max_value=*/column_spec.categorical().number_of_unique_values()));
   ASSIGN_OR_RETURN(
       const auto& column,
       dataset.ColumnWithCastWithStatus<
