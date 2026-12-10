@@ -84,29 +84,6 @@ absl::Status FailIfMonotonic(
   return absl::OkStatus();
 }
 
-// Number of trials to run when learning a categorical split with randomly
-// generated masks.
-//
-// Args:
-//   config: A random categorical split learning configuration.
-//
-// Returns:
-//   A function active_dictionary_size -> number_of_trials.
-//
-// The "active_dictionary_size" is the number of unique categorical values that
-// are present at least once in the training examples of the node.
-std::function<int(const int active_dictionary_size)>
-NumTrialsForRandomCategoricalSplit(const proto::Categorical::Random& config) {
-  const auto num_trial_exponent = config.num_trial_exponent();
-  const auto max_num_trials = config.max_num_trials();
-  return
-      [num_trial_exponent, max_num_trials](const int active_dictionary_size) {
-        const int num_trials =
-            32 + std::pow(active_dictionary_size, num_trial_exponent);
-        return std::min(num_trials, max_num_trials);
-      };
-}
-
 // Helper function to set a condition statistics. Do not set the following
 // fields: "mutable_condition" and "na_value".
 void SetConditionHelper(
@@ -4112,7 +4089,7 @@ FindSplitLabelClassificationFeatureCategorical(
 
     case proto::Categorical::kRandom:
       return ScanSplitsRandomBuckets<ExampleBucketSet, LabelScoreAccumulator>(
-          feature_filler, label_filler, initializer, example_set_accumulator,
+          feature_filler, initializer, example_set_accumulator,
           selected_examples.size(), min_num_obs, attribute_idx,
           NumTrialsForRandomCategoricalSplit(dt_config.categorical().random()),
           condition, &cache->cache_v2, random);

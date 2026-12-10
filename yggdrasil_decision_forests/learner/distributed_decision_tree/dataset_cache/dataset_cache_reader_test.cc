@@ -212,6 +212,22 @@ TEST_F(End2End, SyntheticRanking) {
   LOG(INFO) << reader->MetadataInformation();
 }
 
+TEST_F(End2End, SyntheticRankingCategoricalGroup) {
+  auto* group_column = guide_.add_column_guides();
+  group_column->set_column_name_pattern("^GROUP$");
+  group_column->set_type(dataset::proto::ColumnType::CATEGORICAL);
+
+  Prepare("synthetic_ranking", "LABEL", "GROUP");
+
+  proto::DatasetCacheReaderOptions options;
+  options.add_features(2);
+  options.set_load_all_features(false);
+  auto reader = DatasetCacheReader::Create(cache_path_, options).value();
+  EXPECT_EQ(reader->num_examples(), 3990);
+  EXPECT_EQ(reader->ranking_labels().size(), reader->num_examples());
+  EXPECT_EQ(reader->ranking_groups().size(), reader->num_examples());
+}
+
 }  // namespace
 }  // namespace dataset_cache
 }  // namespace distributed_decision_tree
