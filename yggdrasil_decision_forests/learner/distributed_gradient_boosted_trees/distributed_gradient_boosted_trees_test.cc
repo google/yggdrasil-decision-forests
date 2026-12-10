@@ -449,6 +449,123 @@ TEST_F(DatasetAdult, ContinuousRebalancing) {
   EXPECT_NEAR(metric::LogLoss(evaluation_), 0.2765, 0.04);
 }
 
+TEST_F(DatasetAdult, RandomCategoricalSplitsDeterministicAcrossWorkers) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  auto* random_cat = spe_config->mutable_gbt()
+                         ->mutable_decision_tree()
+                         ->mutable_categorical()
+                         ->mutable_random();
+  random_cat->set_max_num_trials(64);
+
+  auto train_and_describe = [&](int num_workers, bool dynamic_rebalance) {
+    SetNumWorkers(num_workers);
+    spe_config->mutable_load_balancer()
+        ->mutable_internal()
+        ->set_random_dynamic_balancing(dynamic_rebalance);
+    TrainAndEvaluateModel();
+    auto* gbt_model =
+        dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+            model_.get());
+    CHECK(gbt_model != nullptr);
+    gbt_model->mutable_training_logs()->Clear();
+    return model_->DescriptionAndStatistics(/*full_definition=*/true);
+  };
+
+  const std::string desc_1w = train_and_describe(/*num_workers=*/1, false);
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+  const std::string desc_2w = train_and_describe(/*num_workers=*/2, false);
+  const std::string desc_5w = train_and_describe(/*num_workers=*/5, false);
+  const std::string desc_rebalance =
+      train_and_describe(/*num_workers=*/5, true);
+
+  EXPECT_EQ(desc_1w, desc_2w);
+  EXPECT_EQ(desc_1w, desc_5w);
+  EXPECT_EQ(desc_1w, desc_rebalance);
+
+  // Verify changing random_seed changes RANDOM categorical split selection.
+  spe_config->mutable_gbt()->set_num_trees(3);
+  random_cat->set_num_trial_offset(0.0f);
+  random_cat->set_num_trial_exponent(0.0f);
+  random_cat->set_max_num_trials(1);
+  train_config_.set_random_seed(1111);
+  const std::string desc_seed_1 = train_and_describe(/*num_workers=*/2, false);
+  train_config_.set_random_seed(2222);
+  const std::string desc_seed_2 = train_and_describe(/*num_workers=*/2, false);
+  EXPECT_NE(desc_seed_1, desc_seed_2);
+}
+
+TEST(DistributedGradientBoostedTreesTest,
+     CategoricalAlgorithmHyperParameterSpecExcludesOneHot) {
+  model::proto::TrainingConfig train_config;
+  train_config.set_learner("DISTRIBUTED_GRADIENT_BOOSTED_TREES");
+  train_config.set_label("label");
+  ASSERT_OK_AND_ASSIGN(const auto learner, model::GetLearner(train_config));
+  ASSERT_OK_AND_ASSIGN(const auto hparam_spec,
+                       learner->GetGenericHyperParameterSpecification());
+
+  ASSERT_TRUE(hparam_spec.fields().contains("categorical_algorithm"));
+  const auto& possible_values = hparam_spec.fields()
+                                    .at("categorical_algorithm")
+                                    .categorical()
+                                    .possible_values();
+  EXPECT_THAT(possible_values,
+              ::testing::UnorderedElementsAre("CART", "RANDOM"));
+  EXPECT_TRUE(
+      hparam_spec.fields().contains("categorical_random_num_trial_exponent"));
+  EXPECT_TRUE(
+      hparam_spec.fields().contains("categorical_random_max_num_trials"));
+}
+
+TEST_F(DatasetAdult, RandomCategoricalSplitsArityLimitFallback) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  auto* cat_config = spe_config->mutable_gbt()
+                         ->mutable_decision_tree()
+                         ->mutable_categorical();
+  cat_config->mutable_random()->set_max_num_trials(64);
+  TrainAndEvaluateModel();
+  auto* random_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(random_model != nullptr);
+  random_model->mutable_training_logs()->Clear();
+  const std::string desc_random =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  cat_config->mutable_cart();
+  cat_config->set_arity_limit_for_random(2);
+  // Note: num_trials uses default Random proto (max_num_trials=5000) once
+  // mutable_cart() clears the oneof, so just verify training completes with
+  // high accuracy and matches explicit RANDOM with default Random settings.
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+  auto* fallback_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(fallback_model != nullptr);
+  fallback_model->mutable_training_logs()->Clear();
+  const std::string desc_fallback =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  cat_config->mutable_random();
+  TrainAndEvaluateModel();
+  auto* default_random_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(default_random_model != nullptr);
+  default_random_model->mutable_training_logs()->Clear();
+  const std::string desc_default_random =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  EXPECT_EQ(desc_fallback, desc_default_random);
+  EXPECT_FALSE(desc_random.empty());
+}
+
 class DatasetIris : public utils::TrainAndTestTester {
   void SetUp() override {
     train_config_ = PARSE_TEST_PROTO(R"pb(

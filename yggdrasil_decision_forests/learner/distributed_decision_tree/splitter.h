@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.h"
+#include "yggdrasil_decision_forests/learner/decision_tree/decision_tree.pb.h"
 #include "yggdrasil_decision_forests/learner/decision_tree/splitter_accumulator.h"
 #include "yggdrasil_decision_forests/learner/decision_tree/splitter_scanner.h"
 #include "yggdrasil_decision_forests/learner/decision_tree/utils.h"
@@ -40,6 +42,7 @@
 #include "yggdrasil_decision_forests/model/decision_tree/decision_tree.h"
 #include "yggdrasil_decision_forests/utils/concurrency.h"
 #include "yggdrasil_decision_forests/utils/math.h"
+#include "yggdrasil_decision_forests/utils/random.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
 #include "yggdrasil_decision_forests/utils/synchronization_primitives.h"
 
@@ -90,6 +93,11 @@ struct FindBestSplitsCommonArgs {
 
   const std::vector<std::vector<FeatureIndex>>* const
       attribute_priority_per_node = nullptr;
+
+  // Deterministic seed used by randomized splitters (e.g., RANDOM categorical
+  // splits). Combined with the feature index so results are independent of
+  // worker assignment and thread scheduling.
+  uint32_t random_seed = 0;
 };
 
 // Accumulators and other data for the learning of numerical split.
@@ -941,6 +949,47 @@ absl::Status InOrderRegressionAndCategoricalFeatureBuckets(
 }
 
 template <typename LabelFiller, typename ExampleBucketSet>
+absl::Status RandomCategoricalFeatureBuckets(
+    const FindBestSplitsCommonArgs& common, FeatureIndex feature,
+    const std::vector<bool>& is_target_node,
+    const std::vector<typename LabelFiller::AccumulatorInitializer>&
+        accumulator_initializers,
+    ExampleIndex min_num_examples,
+    const decision_tree::proto::Categorical::Random& random_config,
+    const std::vector<ExampleBucketSet>& example_bucket_set_per_node,
+    const typename ExampleBucketSet::FeatureBucketType::Filler& feature_filler,
+    decision_tree::PerThreadCacheV2* cache, utils::RandomEngine* random) {
+  const auto num_trials_fn =
+      decision_tree::NumTrialsForRandomCategoricalSplit(random_config);
+
+  for (int node_idx = 0; node_idx < common.features_per_open_node.size();
+       node_idx++) {
+    if (!is_target_node[node_idx]) {
+      continue;
+    }
+
+    const auto& example_bucket_set = example_bucket_set_per_node[node_idx];
+    const auto& label_stats = common.label_stats_per_open_node[node_idx];
+    const auto& initializer = accumulator_initializers[node_idx];
+
+    auto& split = (*common.best_splits)[node_idx];
+    if (decision_tree::ScanSplitsRandomBuckets<
+            ExampleBucketSet, typename LabelFiller::Accumulator>(
+            feature_filler, initializer, example_bucket_set,
+            label_stats.num_examples(), min_num_examples, feature,
+            num_trials_fn, &split.condition, cache,
+            random) == decision_tree::SplitSearchResult::kBetterSplitFound) {
+      RETURN_IF_ERROR(
+          (ComputeSplitLabelStatisticsFromCategoricalSplit<LabelFiller,
+                                                           ExampleBucketSet>(
+              common, feature, initializer, example_bucket_set, &split)));
+    }
+  }
+
+  return absl::OkStatus();
+}
+
+template <typename LabelFiller, typename ExampleBucketSet>
 absl::Status InOrderRegressionAndBooleanFeatureBuckets(
     const FindBestSplitsCommonArgs& common, FeatureIndex feature,
     const std::vector<bool>& is_target_node, const LabelFiller& label_filler,
@@ -1174,7 +1223,8 @@ absl::Status TemplatedFindBestSplitsWithClassificationAndCategoricalFeature(
     const std::vector<bool>& is_target_node, const LabelFiller& label_filler,
     const std::vector<typename LabelFiller::AccumulatorInitializer>&
         accumulator_initializers,
-    ExampleIndex min_num_examples) {
+    ExampleIndex min_num_examples,
+    const decision_tree::proto::Categorical& categorical_config) {
   decision_tree::PerThreadCacheV2 cache;
 
   const int num_feature_values =
@@ -1216,10 +1266,33 @@ absl::Status TemplatedFindBestSplitsWithClassificationAndCategoricalFeature(
       common, feature, is_target_node, label_filler, num_feature_values,
       replacement_missing_value, &example_bucket_set_per_node));
 
-  return OneVsOtherClassificationAndCategoricalFeatureBuckets<>(
-      common, feature, is_target_node, label_filler, accumulator_initializers,
-      min_num_examples, num_feature_values, num_label_values,
-      example_bucket_set_per_node, feature_filler, &cache);
+  const auto effective_algorithm =
+      (num_feature_values < categorical_config.arity_limit_for_random())
+          ? categorical_config.algorithm_case()
+          : decision_tree::proto::Categorical::kRandom;
+
+  switch (effective_algorithm) {
+    case decision_tree::proto::Categorical::ALGORITHM_NOT_SET:
+    case decision_tree::proto::Categorical::kCart:
+      return OneVsOtherClassificationAndCategoricalFeatureBuckets<>(
+          common, feature, is_target_node, label_filler,
+          accumulator_initializers, min_num_examples, num_feature_values,
+          num_label_values, example_bucket_set_per_node, feature_filler,
+          &cache);
+    case decision_tree::proto::Categorical::kRandom: {
+      std::seed_seq seed_seq{common.random_seed,
+                             static_cast<uint32_t>(feature)};
+      utils::RandomEngine random(seed_seq);
+      return RandomCategoricalFeatureBuckets<LabelFiller, ExampleBucketSet>(
+          common, feature, is_target_node, accumulator_initializers,
+          min_num_examples, categorical_config.random(),
+          example_bucket_set_per_node, feature_filler, &cache, &random);
+    }
+    default:
+      return absl::InvalidArgumentError(
+          "Only CART and RANDOM categorical splitters are implemented for "
+          "distributed training.");
+  }
 }
 
 // Splitter for a boolean features and a classification label.
@@ -1270,7 +1343,8 @@ absl::Status TemplatedFindBestSplitsWithRegressionAndCategoricalFeature(
     const std::vector<bool>& is_target_node, const LabelFiller& label_filler,
     const std::vector<typename LabelFiller::AccumulatorInitializer>&
         accumulator_initializers,
-    ExampleIndex min_num_examples) {
+    ExampleIndex min_num_examples,
+    const decision_tree::proto::Categorical& categorical_config) {
   decision_tree::PerThreadCacheV2 cache;
 
   const int num_feature_values =
@@ -1308,10 +1382,32 @@ absl::Status TemplatedFindBestSplitsWithRegressionAndCategoricalFeature(
       common, feature, is_target_node, label_filler, num_feature_values,
       replacement_missing_value, &example_bucket_set_per_node));
 
-  return InOrderRegressionAndCategoricalFeatureBuckets<>(
-      common, feature, is_target_node, label_filler, accumulator_initializers,
-      min_num_examples, num_feature_values, example_bucket_set_per_node,
-      feature_filler, &cache);
+  const auto effective_algorithm =
+      (num_feature_values < categorical_config.arity_limit_for_random())
+          ? categorical_config.algorithm_case()
+          : decision_tree::proto::Categorical::kRandom;
+
+  switch (effective_algorithm) {
+    case decision_tree::proto::Categorical::ALGORITHM_NOT_SET:
+    case decision_tree::proto::Categorical::kCart:
+      return InOrderRegressionAndCategoricalFeatureBuckets<>(
+          common, feature, is_target_node, label_filler,
+          accumulator_initializers, min_num_examples, num_feature_values,
+          example_bucket_set_per_node, feature_filler, &cache);
+    case decision_tree::proto::Categorical::kRandom: {
+      std::seed_seq seed_seq{common.random_seed,
+                             static_cast<uint32_t>(feature)};
+      utils::RandomEngine random(seed_seq);
+      return RandomCategoricalFeatureBuckets<LabelFiller, ExampleBucketSet>(
+          common, feature, is_target_node, accumulator_initializers,
+          min_num_examples, categorical_config.random(),
+          example_bucket_set_per_node, feature_filler, &cache, &random);
+    }
+    default:
+      return absl::InvalidArgumentError(
+          "Only CART and RANDOM categorical splitters are implemented for "
+          "distributed training.");
+  }
 }
 
 // Splitter for a boolean features and a regression label.
