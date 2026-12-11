@@ -28,13 +28,16 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "yggdrasil_decision_forests/dataset/data_spec.h"
 #include "yggdrasil_decision_forests/dataset/data_spec_inference.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset.h"
 #include "yggdrasil_decision_forests/dataset/vertical_dataset_io.h"
 #include "yggdrasil_decision_forests/learner/distributed_decision_tree/dataset_cache/column_cache.h"
+#include "yggdrasil_decision_forests/learner/distributed_decision_tree/dataset_cache/dataset_cache.pb.h"
 #include "yggdrasil_decision_forests/learner/distributed_decision_tree/dataset_cache/dataset_cache_common.h"
 #include "yggdrasil_decision_forests/learner/distributed_decision_tree/dataset_cache/dataset_cache_reader.h"
 #include "yggdrasil_decision_forests/utils/distribute/implementations/multi_thread/multi_thread.pb.h"
@@ -403,6 +406,175 @@ TEST_F(End2End, NumericalInOrderDiscretized) {
   }
   CHECK_OK(reader.Close());
   EXPECT_EQ(num_examples, 22792);
+}
+
+// Helper to create or resume an adult dataset cache (22,792 examples, 20 csv
+// shards).
+struct AdultCacheCreation {
+  std::string sharded_dataset_path;
+  dataset::proto::DataSpecification data_spec;
+  proto::CreateDatasetCacheConfig config;
+  distribute::proto::Config distribute_config;
+  std::string cache_path;
+
+  // Creates the cache, or resumes its creation.
+  absl::Status Run() const {
+    return CreateDatasetCacheFromShardedFiles(sharded_dataset_path, data_spec,
+                                              /*columns=*/nullptr, cache_path,
+                                              config, distribute_config);
+  }
+
+  std::string SortedColumnMetadataPath(const int column_idx) const {
+    return file::JoinPath(IndexedColumnPath(cache_path, column_idx),
+                          kFilenamePresortedMetaData);
+  }
+
+  std::string DonePath() const {
+    return file::JoinPath(cache_path, kFilenameDone);
+  }
+};
+
+AdultCacheCreation PrepareAdultCacheCreation(const absl::string_view name) {
+  AdultCacheCreation creation;
+  const auto dataset_path = absl::StrCat(
+      "csv:", file::JoinPath(test::DataRootDirectory(),
+                             "yggdrasil_decision_forests/test_data/"
+                             "dataset/adult_train.csv"));
+  dataset::CreateDataSpec(dataset_path, false, {}, &creation.data_spec);
+  dataset::VerticalDataset dataset;
+  CHECK_OK(LoadVerticalDataset(dataset_path, creation.data_spec, &dataset));
+  creation.sharded_dataset_path = absl::StrCat(
+      "csv:",
+      file::JoinPath(test::TmpDirectory(), absl::StrCat(name, ".csv@20")));
+  CHECK_OK(SaveVerticalDataset(dataset, creation.sharded_dataset_path,
+                               /*num_records_by_shard=*/dataset.nrow() / 20));
+  creation.distribute_config.set_implementation_key("MULTI_THREAD");
+  int32_t label_column_idx;
+  CHECK_OK(dataset::GetSingleColumnIdxFromName("income", creation.data_spec,
+                                               &label_column_idx));
+  creation.config.set_label_column_idx(label_column_idx);
+  creation.cache_path =
+      file::JoinPath(test::TmpDirectory(), absl::StrCat(name, "_cache"));
+  return creation;
+}
+
+// Verifies that missing or corrupted job results are recomputed on resume and
+// leftover temporary files are cleaned up.
+TEST(ResumeDatasetCacheCreation, InvalidJobResults) {
+  const auto creation = PrepareAdultCacheCreation("resume_invalid");
+  ASSERT_OK(creation.Run());
+  ASSERT_OK_AND_ASSIGN(const auto expected_meta_data,
+                       LoadCacheMetadata(creation.cache_path));
+  ASSERT_EQ(expected_meta_data.num_examples(), 22792);
+  const int num_shards = expected_meta_data.num_shards_in_feature_cache();
+  ASSERT_GT(num_shards, 2);
+  // The "fnlwgt" numerical column is pre-sorted (i.e. not discretized).
+  const int fnlwgt = 2;
+  ASSERT_FALSE(expected_meta_data.columns(fnlwgt).numerical().discretized());
+  // The temporary directory is deleted at the end of the creation.
+  const auto tmp_directory = file::JoinPath(creation.cache_path, kFilenameTmp);
+  ASSERT_OK_AND_ASSIGN(bool tmp_exists, file::FileExists(tmp_directory));
+  EXPECT_FALSE(tmp_exists);
+
+  // Simulate the files left by a preempted manager: a partially written result
+  // (a temporary file, and no result), and corrupted results.
+  const auto missing_shard_metadata_path =
+      ShardMetadataPath(creation.cache_path, /*shard_idx=*/1, num_shards);
+  ASSERT_OK(
+      file::RecursivelyDelete(missing_shard_metadata_path, file::Defaults()));
+  ASSERT_OK(file::RecursivelyCreateDir(tmp_directory, file::Defaults()));
+  ASSERT_OK(file::SetContent(file::JoinPath(tmp_directory, "partial"), ""));
+  const auto corrupted_shard_metadata_path =
+      ShardMetadataPath(creation.cache_path, /*shard_idx=*/2, num_shards);
+  ASSERT_OK(file::SetContent(corrupted_shard_metadata_path, ""));
+  ASSERT_OK(file::SetContent(creation.SortedColumnMetadataPath(fnlwgt), ""));
+  ASSERT_OK(file::RecursivelyDelete(creation.DonePath(), file::Defaults()));
+
+  ASSERT_OK(creation.Run());
+
+  ASSERT_OK_AND_ASSIGN(const auto meta_data,
+                       LoadCacheMetadata(creation.cache_path));
+  EXPECT_THAT(meta_data, EqualsProto(expected_meta_data));
+  for (const auto& path :
+       {missing_shard_metadata_path, corrupted_shard_metadata_path}) {
+    proto::ShardMetadata shard_metadata;
+    ASSERT_OK(file::GetBinaryProto(path, &shard_metadata, file::Defaults()));
+    EXPECT_GT(shard_metadata.num_examples(), 0) << path;
+  }
+  proto::SortedColumnMetadata sorted_metadata;
+  ASSERT_OK(file::GetBinaryProto(creation.SortedColumnMetadataPath(fnlwgt),
+                                 &sorted_metadata, file::Defaults()));
+  EXPECT_THAT(sorted_metadata.metadata(),
+              EqualsProto(expected_meta_data.columns(fnlwgt).numerical()));
+  ASSERT_OK_AND_ASSIGN(tmp_exists, file::FileExists(tmp_directory));
+  EXPECT_FALSE(tmp_exists);
+
+  // The cache is readable.
+  ASSERT_OK_AND_ASSIGN(const auto reader,
+                       DatasetCacheReader::Create(creation.cache_path, {}));
+  EXPECT_EQ(reader->num_examples(), 22792);
+  ASSERT_OK_AND_ASSIGN(
+      auto iter, reader->PresortedNumericalFeatureExampleIterator(fnlwgt));
+  size_t num_examples = 0;
+  while (true) {
+    ASSERT_OK(iter->Next());
+    if (iter->Values().empty()) {
+      break;
+    }
+    num_examples += iter->Values().size();
+  }
+  ASSERT_OK(iter->Close());
+  EXPECT_EQ(num_examples, 22792);
+}
+
+// Verifies that RenameOrDeleteIfExists keeps an existing destination file and
+// deletes the source file.
+TEST(ResumeDatasetCacheCreation, RenameOrDeleteIfExists) {
+  const auto directory =
+      file::JoinPath(test::TmpDirectory(), "resume_existing_job_result");
+  ASSERT_OK(file::RecursivelyCreateDir(directory, file::Defaults()));
+  const auto dst = file::JoinPath(directory, "result");
+  const auto src = file::JoinPath(directory, "temp");
+
+  ASSERT_OK(file::SetContent(src, "first"));
+  ASSERT_OK(internal::RenameOrDeleteIfExists(src, dst));
+  ASSERT_OK(file::SetContent(src, "second"));
+  ASSERT_OK(internal::RenameOrDeleteIfExists(src, dst));
+
+  ASSERT_OK_AND_ASSIGN(const bool src_exists, file::FileExists(src));
+  EXPECT_FALSE(src_exists);
+  ASSERT_OK_AND_ASSIGN(const std::string content, file::GetContent(dst));
+  EXPECT_EQ(content, "first");
+}
+
+// Verifies that mismatched shard example counts fail instead of corrupting the
+// sorted column or writing out of bounds.
+TEST(ResumeDatasetCacheCreation, WrongNumberOfExamples) {
+  for (const int delta : {-1, 1}) {
+    SCOPED_TRACE(delta);
+    const auto creation = PrepareAdultCacheCreation(absl::StrCat(
+        "resume_wrong_num_examples_", delta < 0 ? "minus" : "plus"));
+    ASSERT_OK(creation.Run());
+    ASSERT_OK_AND_ASSIGN(const auto meta_data,
+                         LoadCacheMetadata(creation.cache_path));
+
+    const auto shard_metadata_path =
+        ShardMetadataPath(creation.cache_path, /*shard_idx=*/1,
+                          meta_data.num_shards_in_feature_cache());
+    proto::ShardMetadata shard_metadata;
+    ASSERT_OK(file::GetBinaryProto(shard_metadata_path, &shard_metadata,
+                                   file::Defaults()));
+    shard_metadata.set_num_examples(shard_metadata.num_examples() + delta);
+    ASSERT_OK(file::SetBinaryProto(shard_metadata_path, shard_metadata,
+                                   file::Defaults()));
+    // Sort the "age" column again.
+    ASSERT_OK(file::RecursivelyDelete(creation.SortedColumnMetadataPath(0),
+                                      file::Defaults()));
+    ASSERT_OK(file::RecursivelyDelete(creation.DonePath(), file::Defaults()));
+
+    EXPECT_THAT(creation.Run(), test::StatusIs(absl::StatusCode::kInternal,
+                                               "expected examples"));
+  }
 }
 
 class TestCreateDatasetCacheFromPartialDatasetCache : public ::testing::Test {

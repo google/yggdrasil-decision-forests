@@ -43,6 +43,7 @@
 #include "yggdrasil_decision_forests/utils/math.h"
 #include "yggdrasil_decision_forests/utils/sharded_io.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
+#include "yggdrasil_decision_forests/utils/uid.h"
 
 namespace yggdrasil_decision_forests {
 namespace model {
@@ -110,6 +111,48 @@ absl::StatusOr<std::vector<int>> GetColumnsOrAll(
     std::iota(effective_columns.begin(), effective_columns.end(), 0);
   }
   return effective_columns;
+}
+
+// Writes "message" to a temporary file in "tmp_dir" and renames it to "path".
+// If "path" already exists, keeps it and deletes the temporary file.
+template <typename Message>
+absl::Status SetBinaryProtoAtomic(const absl::string_view tmp_dir,
+                                  const absl::string_view path,
+                                  const Message& message) {
+  const std::string tmp_path = file::JoinPath(tmp_dir, utils::GenUniqueId());
+  RETURN_IF_ERROR(file::SetBinaryProto(tmp_path, message, file::Defaults()));
+  return internal::RenameOrDeleteIfExists(tmp_path, path);
+}
+
+// Loads a binary proto from "path" and validates it with "is_valid". Returns
+// false if the file does not exist or is invalid (deleting invalid files).
+template <typename Message, typename IsValid>
+absl::StatusOr<bool> LoadOrDeleteInvalidBinaryProto(
+    const absl::string_view path, IsValid is_valid, Message* message) {
+  ASSIGN_OR_RETURN(const bool exists, file::FileExists(path));
+  if (!exists) {
+    return false;
+  }
+  const absl::Status status =
+      file::GetBinaryProto(path, message, file::Defaults());
+  if (status.ok() && is_valid(*message)) {
+    return true;
+  }
+  LOG(WARNING) << "Invalid file \"" << path << "\" ("
+               << (status.ok() ? "missing required fields"
+                               : std::string(status.message()))
+               << "); deleting it.";
+  message->Clear();
+  RETURN_IF_ERROR(file::RecursivelyDelete(path, file::Defaults()));
+  return false;
+}
+
+// Best-effort recursive deletion of "path"; logs a warning on failure.
+void TryRecursivelyDelete(const absl::string_view path) {
+  const absl::Status status = file::RecursivelyDelete(path, file::Defaults());
+  if (!status.ok()) {
+    LOG(WARNING) << "Cannot delete \"" << path << "\": " << status;
+  }
 }
 
 }  // namespace
@@ -192,6 +235,7 @@ absl::Status CreateDatasetCacheFromPartialDatasetCache(
       file::SetBinaryProto(metadata_path, metadata, file::Defaults()));
 
   RETURN_IF_ERROR(distribute_manager->Done());
+  TryRecursivelyDelete(file::JoinPath(final_cache_directory, kFilenameTmp));
   RETURN_IF_ERROR(file::SetContent(done_path, "done"));
 
   LOG(INFO) << "Dataset cache meta-data:\n" << MetaDataReport(metadata);
@@ -273,6 +317,7 @@ absl::Status CreateDatasetCacheFromShardedFiles(
       file::SetBinaryProto(metadata_path, metadata, file::Defaults()));
 
   RETURN_IF_ERROR(distribute_manager->Done());
+  TryRecursivelyDelete(file::JoinPath(cache_directory, kFilenameTmp));
   RETURN_IF_ERROR(file::SetContent(done_path, "done"));
 
   LOG(INFO) << "Dataset cache meta-data:\n" << MetaDataReport(metadata);
@@ -389,6 +434,18 @@ std::string MetaDataReport(const proto::CacheMetadata& metadata,
 }
 
 namespace internal {
+
+absl::Status RenameOrDeleteIfExists(const absl::string_view src,
+                                    const absl::string_view dst) {
+  const absl::Status status = file::Rename(src, dst, file::Defaults());
+  if (!absl::IsAlreadyExists(status)) {
+    return status;
+  }
+  LOG(INFO) << "File \"" << dst << "\" already exists; deleting \"" << src
+            << "\".";
+  return file::RecursivelyDelete(src, file::Defaults());
+}
+
 absl::Status SeparateDatasetColumns(
     const std::vector<std::string>& dataset_shards,
     const std::string& dataset_type,
@@ -439,15 +496,16 @@ absl::Status SeparateDatasetColumns(
     // Check if the job was already executed.
     const auto metadata_path =
         ShardMetadataPath(cache_directory, output_shard_idx, num_output_shards);
-    ASSIGN_OR_RETURN(const bool already_exist, file::FileExists(metadata_path));
-    if (already_exist) {
+    proto::ShardMetadata metadata;
+    ASSIGN_OR_RETURN(
+        const bool already_done,
+        LoadOrDeleteInvalidBinaryProto(
+            metadata_path,
+            [](const proto::ShardMetadata& m) { return m.has_num_examples(); },
+            &metadata));
+    if (already_done) {
       LOG(INFO) << "The result of job #" << output_shard_idx
                 << " is already there.";
-
-      proto::ShardMetadata metadata;
-      RETURN_IF_ERROR(
-          file::GetBinaryProto(metadata_path, &metadata, file::Defaults()));
-
       cache_metadata->set_num_examples(cache_metadata->num_examples() +
                                        metadata.num_examples());
       continue;
@@ -483,8 +541,9 @@ absl::Status SeparateDatasetColumns(
 
     proto::ShardMetadata metadata;
     metadata.set_num_examples(result.num_examples());
-    RETURN_IF_ERROR(
-        file::SetBinaryProto(metadata_path, metadata, file::Defaults()));
+    RETURN_IF_ERROR(SetBinaryProtoAtomic(
+        file::JoinPath(cache_directory, kFilenameTmp), metadata_path,
+        metadata));
 
     cache_metadata->set_num_examples(cache_metadata->num_examples() +
                                      metadata.num_examples());
@@ -601,6 +660,7 @@ absl::Status SortNumericalColumns(
       config.force_numerical_discretization());
 
   int pending_requests = 0;
+  proto::SortedColumnMetadata metadata;
   for (int column_idx : columns) {
     const auto& column_spec = data_spec.columns(column_idx);
     if (column_spec.type() != dataset::proto::ColumnType::NUMERICAL) {
@@ -611,12 +671,17 @@ absl::Status SortNumericalColumns(
     const auto metadata_path =
         file::JoinPath(IndexedColumnPath(cache_directory, column_idx),
                        kFilenamePresortedMetaData);
-    ASSIGN_OR_RETURN(const bool already_exist, file::FileExists(metadata_path));
-    if (already_exist) {
-      proto::SortedColumnMetadata metadata;
-      RETURN_IF_ERROR(
-          file::GetBinaryProto(metadata_path, &metadata, file::Defaults()));
-
+    metadata.Clear();
+    ASSIGN_OR_RETURN(const bool already_done,
+                     LoadOrDeleteInvalidBinaryProto(
+                         metadata_path,
+                         [](const proto::SortedColumnMetadata& m) {
+                           return m.metadata().has_num_unique_values() &&
+                                  m.metadata().num_unique_values() >= 0 &&
+                                  m.metadata().has_discretized();
+                         },
+                         &metadata));
+    if (already_done) {
       auto* column_metadata =
           cache_metadata->mutable_columns(column_idx)->mutable_numerical();
       column_metadata->MergeFrom(metadata.metadata());
@@ -658,8 +723,9 @@ absl::Status SortNumericalColumns(
                                 ->mutable_numerical();
     column_metadata->MergeFrom(result.metadata());
 
-    RETURN_IF_ERROR(
-        file::SetBinaryProto(metadata_path, metadata, file::Defaults()));
+    RETURN_IF_ERROR(SetBinaryProtoAtomic(
+        file::JoinPath(cache_directory, kFilenameTmp), metadata_path,
+        metadata));
   }
   return absl::OkStatus();
 }

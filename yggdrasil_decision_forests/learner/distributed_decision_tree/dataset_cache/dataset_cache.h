@@ -162,6 +162,10 @@ absl::Status InitializeMetadata(
     const proto::CreateDatasetCacheConfig& config,
     proto::CacheMetadata* metadata);
 
+// Renames "src" to "dst". If "dst" already exists, keeps it and deletes "src".
+absl::Status RenameOrDeleteIfExists(absl::string_view src,
+                                    absl::string_view dst);
+
 }  // namespace internal
 }  // namespace dataset_cache
 }  // namespace distributed_decision_tree

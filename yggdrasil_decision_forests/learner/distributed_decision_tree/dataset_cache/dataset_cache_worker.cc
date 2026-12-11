@@ -351,12 +351,27 @@ absl::Status CreateDatasetCacheWorker::SortNumericalColumn(
     if (values.empty()) {
       break;
     }
+    // Guard against corrupted shard metadata with a mismatched example count.
+    if (values.size() > value_and_example_idxs.size() - example_idx) {
+      return absl::InternalError(absl::Substitute(
+          "The raw values of numerical column #$0 contain more than the $1 "
+          "expected examples. The dataset cache is corrupted (e.g. invalid "
+          "shard metadata).",
+          request.column_idx(), request.num_examples()));
+    }
     for (const float value : values) {
       value_and_example_idxs[example_idx] = {value, example_idx};
       example_idx++;
     }
   }
   RETURN_IF_ERROR(reader.Close());
+  if (example_idx != value_and_example_idxs.size()) {
+    return absl::InternalError(absl::Substitute(
+        "The raw values of numerical column #$0 contain $1 examples instead of "
+        "the $2 expected examples. The dataset cache is corrupted (e.g. "
+        "invalid shard metadata).",
+        request.column_idx(), example_idx, request.num_examples()));
+  }
 
   // Sort the values.
   LOG(INFO) << "Sort data [column #" << request.column_idx() << "]";
