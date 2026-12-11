@@ -3261,7 +3261,8 @@ TEST(Monotonic, FindSplitLabelHessianRegressionFeatureNumericalCart) {
   EXPECT_EQ(best_condition.na_value(), false);
   EXPECT_EQ(best_condition.num_training_examples_with_weight(), 4);
   EXPECT_EQ(best_condition.num_pos_training_examples_with_weight(), 2);
-  EXPECT_NEAR(best_condition.split_score(), 10 * 10 * 4, TEST_PRECISION);
+  EXPECT_NEAR(best_condition.split_score(), (10 * 10 * 4) / 4.0,
+              TEST_PRECISION);
 }
 
 TEST(Monotonic,
@@ -3298,7 +3299,7 @@ TEST(Monotonic,
   EXPECT_EQ(best_condition.na_value(), false);
   EXPECT_EQ(best_condition.num_training_examples_with_weight(), 4);
   EXPECT_EQ(best_condition.num_pos_training_examples_with_weight(), 2);
-  EXPECT_NEAR(best_condition.split_score(), 300.0, TEST_PRECISION);
+  EXPECT_NEAR(best_condition.split_score(), 300.0 / 4.0, TEST_PRECISION);
 }
 
 TEST(
@@ -3409,7 +3410,8 @@ TEST(Hessian, FindSplitLabelHessianRegressionFeatureNumericalCartWeighted) {
                   .value(),
               SplitSearchResult::kBetterSplitFound);
     EXPECT_EQ(best_condition.condition().higher_condition().threshold(), 2.5f);
-    EXPECT_NEAR(best_condition.split_score(), 2 * 0.2 * 0.2 / 0.02, 1e-3);
+    EXPECT_NEAR(best_condition.split_score(), (2 * 0.2 * 0.2 / 0.02) / 0.04,
+                1e-3);
   }
   {
     // min_sum_hessian_in_leaf = 0.01 <= 0.02 -> split found.
@@ -3460,7 +3462,8 @@ TEST(Hessian,
       SplitSearchResult::kBetterSplitFound);
   EXPECT_EQ(
       best_condition.condition().discretized_higher_condition().threshold(), 2);
-  EXPECT_NEAR(best_condition.split_score(), 2 * 0.4 * 0.4 / 0.04, 1e-3);
+  EXPECT_NEAR(best_condition.split_score(), (2 * 0.4 * 0.4 / 0.04) / 0.08,
+              1e-3);
   EXPECT_NEAR(best_condition.num_pos_training_examples_with_weight(), 0.04,
               1e-6);
 }
@@ -3620,14 +3623,15 @@ struct HessianBucketPrecisionData {
     sum_weights = num_examples;
   }
 
-  // Exact score of the split {large bucket} vs {small bucket} (no
-  // regularization, parent score not subtracted).
+  // Exact per-unit-weight score of the split {large bucket} vs {small bucket}
+  // (no regularization, parent score not subtracted).
   static double ExpectedScore() {
     const double g_large = kNumLarge * static_cast<double>(kGradientLarge);
     const double h_large = kNumLarge * static_cast<double>(kHessianLarge);
     const double g_small = kNumSmall * static_cast<double>(kGradientSmall);
     const double h_small = kNumSmall * static_cast<double>(kHessianSmall);
-    return g_large * g_large / h_large + g_small * g_small / h_small;
+    return (g_large * g_large / h_large + g_small * g_small / h_small) /
+           static_cast<double>(kNumLarge + kNumSmall);
   }
 
   std::vector<UnsignedExampleIdx> selected_examples;
@@ -3661,9 +3665,9 @@ TEST(Hessian, DiscretizedNumericalLargeBucketPrecision) {
       best_condition.condition().discretized_higher_condition().threshold(), 1);
   EXPECT_EQ(best_condition.num_pos_training_examples_without_weight(),
             int64_t{HessianBucketPrecisionData::kNumSmall});
-  // ~88438.5. With float bucket sums, the score was ~1e10.
+  // ~0.034015. With float bucket sums, the score was ~3846.
   EXPECT_NEAR(best_condition.split_score(),
-              HessianBucketPrecisionData::ExpectedScore(), 0.1);
+              HessianBucketPrecisionData::ExpectedScore(), 1e-7);
 }
 
 TEST(Hessian, CategoricalLargeBucketPrecision) {
@@ -3687,9 +3691,9 @@ TEST(Hessian, CategoricalLargeBucketPrecision) {
             SplitSearchResult::kBetterSplitFound);
   EXPECT_EQ(best_condition.num_pos_training_examples_without_weight(),
             int64_t{HessianBucketPrecisionData::kNumSmall});
-  // ~88438.5. With float bucket sums, the score was ~1e10.
+  // ~0.034015. With float bucket sums, the score was ~3846.
   EXPECT_NEAR(best_condition.split_score(),
-              HessianBucketPrecisionData::ExpectedScore(), 0.1);
+              HessianBucketPrecisionData::ExpectedScore(), 1e-7);
 }
 
 TEST(Hessian, DiscretizedNumericalRejectsChildWithZeroHessian) {
@@ -3724,7 +3728,103 @@ TEST(Hessian, DiscretizedNumericalRejectsChildWithZeroHessian) {
   // {g:30, h:1}.
   EXPECT_EQ(
       best_condition.condition().discretized_higher_condition().threshold(), 1);
-  EXPECT_NEAR(best_condition.split_score(), 10 * 10 / 1. + 30 * 30 / 1., 1e-3);
+  EXPECT_NEAR(best_condition.split_score(), (10 * 10 / 1. + 30 * 30 / 1.) / 4.,
+              1e-3);
+}
+
+TEST(Hessian, NormalizeScoreMatchesVarianceOnUnitHessianWeighted) {
+  const std::vector<float> weights{1.f, 3.f, 2.f, 4.f};
+  const std::vector<UnsignedExampleIdx> selected_examples{0, 1, 2, 3};
+  const std::vector<float> attributes{1.f, 2.f, 3.f, 4.f};
+  const std::vector<float> gradients{-4.f, -2.f, 3.f, 7.f};
+  const std::vector<float> hessians{1.f, 1.f, 1.f, 1.f};
+
+  double sum_gradient = 0;
+  double sum_hessian = 0;
+  double sum_weights = 0;
+  utils::NormalDistributionDouble label_dist;
+  for (int i = 0; i < 4; ++i) {
+    sum_gradient += weights[i] * gradients[i];
+    sum_hessian += weights[i] * hessians[i];
+    sum_weights += weights[i];
+    label_dist.Add(gradients[i], weights[i]);
+  }
+
+  proto::DecisionTreeTrainingConfig dt_config;
+  dt_config.mutable_internal()->set_sorting_strategy(
+      proto::DecisionTreeTrainingConfig::Internal::IN_NODE);
+  dt_config.mutable_internal()->set_hessian_split_score_subtract_parent(true);
+
+  proto::NodeCondition hessian_condition;
+  proto::NodeCondition variance_condition;
+  SplitterPerThreadCache cache;
+  EXPECT_EQ(FindSplitLabelHessianRegressionFeatureNumericalCart<true>(
+                selected_examples, weights, attributes, gradients, hessians,
+                /*na_replacement=*/0.f, /*min_num_obs=*/1, dt_config,
+                sum_gradient, sum_hessian, sum_weights, /*attribute_idx=*/0, {},
+                {}, /*monotonic_direction=*/0, &hessian_condition, &cache)
+                .value(),
+            SplitSearchResult::kBetterSplitFound);
+  EXPECT_EQ(FindSplitLabelRegressionFeatureNumericalCart<true>(
+                selected_examples, weights, attributes, gradients,
+                /*na_replacement=*/0.f, /*min_num_obs=*/1, dt_config,
+                label_dist, /*attribute_idx=*/0, {}, &variance_condition,
+                &cache)
+                .value(),
+            SplitSearchResult::kBetterSplitFound);
+  EXPECT_EQ(hessian_condition.condition().higher_condition().threshold(),
+            variance_condition.condition().higher_condition().threshold());
+  EXPECT_NEAR(hessian_condition.split_score(), variance_condition.split_score(),
+              1e-5);
+}
+
+TEST(Hessian, NormalizeScoreMinimumScoreAndZeroWeights) {
+  // Constant gradients have zero gain; both subtract_parent=false and
+  // subtract_parent=true must reject splits regardless of weight scale.
+  const std::vector<UnsignedExampleIdx> selected_examples{0, 1, 2, 3};
+  const std::vector<float> attributes{1.f, 2.f, 3.f, 4.f};
+  const std::vector<dataset::DiscretizedNumericalIndex> disc_attributes{0, 1, 2,
+                                                                        3};
+  const std::vector<float> gradients{5.f, 5.f, 5.f, 5.f};
+  const std::vector<float> hessians{1.f, 1.f, 1.f, 1.f};
+
+  for (const float w : {0.0625f, 10.f, 0.f}) {
+    const std::vector<float> weights(4, w);
+    const double sum_weights = 4.0 * w;
+    const double sum_gradient = 20.0 * w;
+    const double sum_hessian = 4.0 * w;
+    for (const bool subtract_parent : {false, true}) {
+      proto::DecisionTreeTrainingConfig dt_config;
+      dt_config.mutable_internal()->set_sorting_strategy(
+          proto::DecisionTreeTrainingConfig::Internal::IN_NODE);
+      dt_config.mutable_internal()->set_hessian_split_score_subtract_parent(
+          subtract_parent);
+
+      proto::NodeCondition num_condition;
+      SplitterPerThreadCache cache;
+      const auto num_result =
+          FindSplitLabelHessianRegressionFeatureNumericalCart<true>(
+              selected_examples, weights, attributes, gradients, hessians,
+              /*na_replacement=*/0.f, /*min_num_obs=*/1, dt_config,
+              sum_gradient, sum_hessian, sum_weights, /*attribute_idx=*/0, {},
+              {}, /*monotonic_direction=*/0, &num_condition, &cache);
+      ASSERT_OK(num_result);
+      EXPECT_NE(*num_result, SplitSearchResult::kBetterSplitFound)
+          << "w=" << w << " subtract_parent=" << subtract_parent;
+
+      proto::NodeCondition disc_condition;
+      const auto disc_result =
+          FindSplitLabelHessianRegressionFeatureDiscretizedNumericalCart<true>(
+              selected_examples, weights, disc_attributes, /*num_bins=*/4,
+              gradients, hessians, /*na_replacement=*/0, /*min_num_obs=*/1,
+              dt_config, sum_gradient, sum_hessian, sum_weights,
+              /*attribute_idx=*/0, {}, {}, /*monotonic_direction=*/0,
+              &disc_condition, &cache);
+      ASSERT_OK(disc_result);
+      EXPECT_NE(*disc_result, SplitSearchResult::kBetterSplitFound)
+          << "w=" << w << " subtract_parent=" << subtract_parent;
+    }
+  }
 }
 
 }  // namespace

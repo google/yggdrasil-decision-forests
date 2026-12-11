@@ -513,11 +513,11 @@ message DecisionTreeTrainingConfig {
     optional SortingStrategy ensure_effective_sorting_strategy = 1;
 
     // If false, the score of a hessian split is:
-    //   score \approx \sum_{children} sum_grad^2/sum_hessian
+    //   score \approx (\sum_{children} sum_grad^2/sum_hessian) / sum_weights
     //
     // If true, the score of a hessian split is:
-    //   score \approx (\sum_{children} sum_grad^2/sum_hessian) -
-    //     sum_grad_parent^2/sum_hessian_parent.
+    //   score \approx ((\sum_{children} sum_grad^2/sum_hessian) -
+    //     sum_grad_parent^2/sum_hessian_parent) / sum_weights.
     //
     // This flag has two effects:
     // - The absolute value of the score is different (e.g. when looking at the
@@ -531,12 +531,6 @@ message DecisionTreeTrainingConfig {
     // that this is just a possible solution. Both versions make sense (and
     // produce similar results). Another possible version would be subtracting
     // the parent gradient before the square.
-    //
-    // An experiment was conducted on 68 datasets, 10 folds CV, and 3 times
-    // repetitions to evaluate the effect of this flags. Both methods produce
-    // close models. However, in average accuracy, average auc and average
-    // rank, the "false" method is better than the "true" one by a small but
-    // visible margin.
     optional bool hessian_split_score_subtract_parent = 22 [default = false];
 
     // If true, partially checks monotonic constraints of trees after training.

@@ -188,7 +188,8 @@ message NodeCondition {
   optional int64 num_training_examples_without_weight = 4;
   // Number of examples (weighted) that reached this node during training.
   optional double num_training_examples_with_weight = 5;
-  // Score attached to the split.
+  // Per-unit-weight score attached to the split (multiplied by
+  // `num_training_examples_with_weight` to obtain the total node split score).
   optional float split_score = 6 [default = 0];
   // Number of positive examples (non-weighted) that reached this node during
   // training.

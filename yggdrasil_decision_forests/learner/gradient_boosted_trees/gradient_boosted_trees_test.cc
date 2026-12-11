@@ -736,7 +736,7 @@ TEST_F(GradientBoostedTreesOnAdult, MonotonicConstraints) {
   TrainAndEvaluateModel();
 
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8655, 0.0134, 0.8673);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2964, 0.0138, 0.291);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2964, 0.0138, 0.2913);
 
   // Show the tree structure.
   std::string description;
@@ -775,7 +775,7 @@ TEST_F(GradientBoostedTreesOnAdult, MonotonicConstraintsPure) {
   TrainAndEvaluateModel();
 
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.867, 0.0111, 0.8673);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3001, 0.0212, 0.291);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3001, 0.0212, 0.2913);
 
   // Show the tree structure.
   std::string description;
@@ -812,8 +812,8 @@ TEST_F(GradientBoostedTreesOnAdult, DecreasingMonotonicConstraints) {
 
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8566, 0.0097, 0.8553);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3128, 0.0164, 0.3089);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8566, 0.0097, 0.8544);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3128, 0.0164, 0.3127);
 
   // Show the tree structure.
   std::string description;
@@ -849,8 +849,8 @@ TEST_F(GradientBoostedTreesOnAdult, ObliqueMonotonicConstraints) {
 
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8615, 0.0124, 0.8618);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3059, 0.0164, 0.3014);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8615, 0.0124, 0.8600);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3059, 0.0164, 0.3046);
 
   // Show the tree structure.
   std::string description;
@@ -1595,7 +1595,7 @@ TEST_F(GradientBoostedTreesOnAdult, HessianL2Categorical) {
   TrainAndEvaluateModel();
 
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8638, 0.0099, 0.8627);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2948, 0.0127, 0.2901);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2948, 0.0127, 0.2886);
 }
 
 TEST_F(GradientBoostedTreesOnAdult, MinSumHessianInLeaf) {
@@ -1868,8 +1868,8 @@ TEST_F(GradientBoostedTreesOnAbalone, MonotonicConstraintsPure) {
   constrain_2->set_direction(model::proto::MonotonicConstraint::INCREASING);
 
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::MAE(evaluation_), 1.541, 0.0775, 1.5175);
-  YDF_TEST_METRIC(metric::RMSE(evaluation_), 2.1702, 0.0821, 2.1488);
+  YDF_TEST_METRIC(metric::MAE(evaluation_), 1.541, 0.0775, 1.5066);
+  YDF_TEST_METRIC(metric::RMSE(evaluation_), 2.1702, 0.0821, 2.1427);
 
   // Show the tree structure.
   std::string description;
@@ -1917,7 +1917,7 @@ TEST_F(GradientBoostedTreesOnIris, Hessian) {
   gbt_config->set_use_hessian_gain(true);
   TrainAndEvaluateModel();
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9533, 0.03, 0.9733);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3628, 0.3514, 0.1455);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3628, 0.3514, 0.1464);
   utils::ExpectEqualGoldenModel(*model_, "gbt_iris_hessian");
 }
 
@@ -1929,7 +1929,7 @@ TEST_F(GradientBoostedTreesOnIris, CustomLossHessian) {
   custom_loss_ = Multinomial3CustomLoss();
   TrainAndEvaluateModel();
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9533, 0.03, 0.9733);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.36, 0.3525, 0.1462);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.36, 0.3525, 0.1464);
 }
 
 TEST_F(GradientBoostedTreesOnIris, Dart) {
@@ -2005,8 +2005,8 @@ TEST_F(GradientBoostedTreesOnDNA, Hessian) {
       gradient_boosted_trees::proto::gradient_boosted_trees_config);
   gbt_config->set_use_hessian_gain(true);
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9545, 0.0099, 0.9567);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.1733, 0.0596, 0.1442);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9545, 0.0099, 0.9579);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.1733, 0.0596, 0.1404);
 }
 
 TEST_F(GradientBoostedTreesOnDNA, BaseBooleanAsNumerical) {
@@ -2023,8 +2023,8 @@ TEST_F(GradientBoostedTreesOnDNA, HessianBooleanAsNumerical) {
   gbt_config->set_use_hessian_gain(true);
   guide_filename_ = "dna_guide.pbtxt";
   TrainAndEvaluateModel();
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9529, 0.0104, 0.9567);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.164, 0.0487, 0.1442);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.9529, 0.0104, 0.9579);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.164, 0.0487, 0.1404);
 }
 
 TEST_F(GradientBoostedTreesOnDNA, ResumeTrainingWithClassPriors) {
@@ -3593,6 +3593,259 @@ TEST_F(GradientBoostedTreesOnAdult, FailsOnCustomMetricWithResumeTraining) {
               StatusIs(absl::StatusCode::kInvalidArgument,
                        "Custom metrics are not supported with "
                        "\"try_resume_training=True\""));
+}
+
+// Builds a regression dataset with two branches separated by feature "branch":
+// - Branch A (branch=0): `num_a` examples with weight `weight_a`, half at
+//   `mean_a + delta_a` (x_a=1) and half at `mean_a - delta_a` (x_a=0).
+//   Total SSE reduction of splitting Branch A on `x_a` is
+//   `num_a * weight_a * delta_a^2`.
+// - Branch B (branch=1): `num_b` examples with weight `weight_b`, half at
+//   `mean_b + delta_b` (x_b=1) and half at `mean_b - delta_b` (x_b=0).
+//   Total SSE reduction of splitting Branch B on `x_b` is
+//   `num_b * weight_b * delta_b^2`.
+absl::StatusOr<dataset::VerticalDataset> CreateTwoBranchRegressionDataset(
+    int num_a, float weight_a, float mean_a, float delta_a, int num_b,
+    float weight_b, float mean_b, float delta_b) {
+  dataset::VerticalDataset dataset;
+  *dataset.mutable_data_spec() = PARSE_TEST_PROTO(R"pb(
+    columns { type: NUMERICAL name: "branch" }
+    columns { type: NUMERICAL name: "x_a" }
+    columns { type: NUMERICAL name: "x_b" }
+    columns { type: NUMERICAL name: "y" }
+    columns { type: NUMERICAL name: "w" }
+  )pb");
+  RETURN_IF_ERROR(dataset.CreateColumnsFromDataspec());
+  for (int i = 0; i < num_a; ++i) {
+    const bool high = (i % 2 == 1);
+    RETURN_IF_ERROR(dataset.AppendExampleWithStatus(
+        {{"branch", "0"},
+         {"x_a", high ? "1" : "0"},
+         {"x_b", "0"},
+         {"y", absl::StrCat(high ? mean_a + delta_a : mean_a - delta_a)},
+         {"w", absl::StrCat(weight_a)}}));
+  }
+  for (int i = 0; i < num_b; ++i) {
+    const bool high = (i % 2 == 1);
+    RETURN_IF_ERROR(dataset.AppendExampleWithStatus(
+        {{"branch", "1"},
+         {"x_a", "0"},
+         {"x_b", high ? "1" : "0"},
+         {"y", absl::StrCat(high ? mean_b + delta_b : mean_b - delta_b)},
+         {"w", absl::StrCat(weight_b)}}));
+  }
+  return dataset;
+}
+
+TEST(GradientBoostedTrees, BestFirstGlobalHessianSplitPriorityUnweighted) {
+  // Branch A: 10 examples, delta=10 -> total SSE gain = 1000.
+  // Branch B: 1000 examples, delta=0.2 -> total SSE gain = 40 (25x smaller).
+  // Without per-weight Hessian normalization, BFG priority would be
+  // 1000*10=10000 for A vs 40*1000=40000 for B, wrongly splitting B first.
+  ASSERT_OK_AND_ASSIGN(
+      const dataset::VerticalDataset dataset,
+      CreateTwoBranchRegressionDataset(/*num_a=*/10, /*weight_a=*/1.f,
+                                       /*mean_a=*/100.f, /*delta_a=*/10.f,
+                                       /*num_b=*/1000, /*weight_b=*/1.f,
+                                       /*mean_b=*/0.f, /*delta_b=*/0.2f));
+
+  const auto train_one_tree = [&](bool use_hessian_gain)
+      -> absl::StatusOr<std::unique_ptr<GradientBoostedTreesModel>> {
+    model::proto::TrainingConfig train_config;
+    train_config.set_learner(GradientBoostedTreesLearner::kRegisteredName);
+    train_config.set_task(model::proto::Task::REGRESSION);
+    train_config.set_label("y");
+    train_config.add_features("branch");
+    train_config.add_features("x_a");
+    train_config.add_features("x_b");
+    auto* gbt_config = train_config.MutableExtension(
+        gradient_boosted_trees::proto::gradient_boosted_trees_config);
+    gbt_config->set_loss(proto::Loss::SQUARED_ERROR);
+    gbt_config->set_num_trees(1);
+    gbt_config->set_validation_set_ratio(0.f);
+    gbt_config->set_early_stopping(
+        proto::GradientBoostedTreesTrainingConfig::NONE);
+    gbt_config->set_use_hessian_gain(use_hessian_gain);
+    gbt_config->set_l1_regularization(0.f);
+    gbt_config->set_l2_regularization(0.f);
+    auto* dt = gbt_config->mutable_decision_tree();
+    dt->set_min_examples(2);
+    dt->set_max_depth(-1);
+    dt->mutable_growing_strategy_best_first_global()->set_max_num_nodes(3);
+    dt->mutable_internal()->set_hessian_split_score_subtract_parent(true);
+
+    std::unique_ptr<model::AbstractLearner> learner;
+    RETURN_IF_ERROR(model::GetLearner(train_config, &learner));
+    ASSIGN_OR_RETURN(std::unique_ptr<AbstractModel> model,
+                     learner->TrainWithStatus(dataset));
+    auto* gbt_model = dynamic_cast<GradientBoostedTreesModel*>(model.get());
+    STATUS_CHECK(gbt_model != nullptr);
+    model.release();
+    return std::unique_ptr<GradientBoostedTreesModel>(gbt_model);
+  };
+
+  ASSERT_OK_AND_ASSIGN(auto hessian_model,
+                       train_one_tree(/*use_hessian_gain=*/true));
+  ASSERT_OK_AND_ASSIGN(auto variance_model,
+                       train_one_tree(/*use_hessian_gain=*/false));
+  ASSERT_EQ(hessian_model->NumTrees(), 1);
+  ASSERT_EQ(variance_model->NumTrees(), 1);
+
+  const int branch_idx =
+      dataset::GetColumnIdxFromName("branch", dataset.data_spec());
+  const int x_a_idx = dataset::GetColumnIdxFromName("x_a", dataset.data_spec());
+
+  const auto& h_root = hessian_model->decision_trees()[0]->root();
+  const auto& v_root = variance_model->decision_trees()[0]->root();
+  EXPECT_EQ(h_root.node().condition().attribute(), branch_idx);
+  EXPECT_EQ(v_root.node().condition().attribute(), branch_idx);
+  // Branch A is the negative child (branch < 0.5) and must be split second.
+  ASSERT_FALSE(h_root.neg_child()->IsLeaf());
+  EXPECT_TRUE(h_root.pos_child()->IsLeaf());
+  EXPECT_EQ(h_root.neg_child()->node().condition().attribute(), x_a_idx);
+  ASSERT_FALSE(v_root.neg_child()->IsLeaf());
+  EXPECT_TRUE(v_root.pos_child()->IsLeaf());
+  EXPECT_EQ(v_root.neg_child()->node().condition().attribute(), x_a_idx);
+  EXPECT_NEAR(h_root.neg_child()->node().condition().split_score(),
+              v_root.neg_child()->node().condition().split_score(), 1e-3);
+}
+
+TEST(GradientBoostedTrees, BestFirstGlobalWeightedSplitPriority) {
+  // Branch A: 10 examples * weight 100 = W 1000, delta=1 -> total gain = 1000.
+  // Branch B: 200 examples * weight 0.5 = W 100, delta=1 -> total gain = 100.
+  // Using unweighted example count in BFG would pick B for both variance and
+  // Hessian gain; using weighted count picks A for both.
+  ASSERT_OK_AND_ASSIGN(
+      const dataset::VerticalDataset dataset,
+      CreateTwoBranchRegressionDataset(/*num_a=*/10, /*weight_a=*/100.f,
+                                       /*mean_a=*/100.f, /*delta_a=*/1.f,
+                                       /*num_b=*/200, /*weight_b=*/0.5f,
+                                       /*mean_b=*/0.f, /*delta_b=*/1.f));
+
+  const int x_a_idx = dataset::GetColumnIdxFromName("x_a", dataset.data_spec());
+  for (const bool use_hessian_gain : {false, true}) {
+    model::proto::TrainingConfig train_config;
+    train_config.set_learner(GradientBoostedTreesLearner::kRegisteredName);
+    train_config.set_task(model::proto::Task::REGRESSION);
+    train_config.set_label("y");
+    train_config.mutable_weight_definition()->set_attribute("w");
+    train_config.mutable_weight_definition()->mutable_numerical();
+    train_config.add_features("branch");
+    train_config.add_features("x_a");
+    train_config.add_features("x_b");
+    auto* gbt_config = train_config.MutableExtension(
+        gradient_boosted_trees::proto::gradient_boosted_trees_config);
+    gbt_config->set_loss(proto::Loss::SQUARED_ERROR);
+    gbt_config->set_num_trees(1);
+    gbt_config->set_validation_set_ratio(0.f);
+    gbt_config->set_early_stopping(
+        proto::GradientBoostedTreesTrainingConfig::NONE);
+    gbt_config->set_use_hessian_gain(use_hessian_gain);
+    gbt_config->set_l1_regularization(0.f);
+    gbt_config->set_l2_regularization(0.f);
+    auto* dt = gbt_config->mutable_decision_tree();
+    dt->set_min_examples(2);
+    dt->set_max_depth(-1);
+    dt->mutable_growing_strategy_best_first_global()->set_max_num_nodes(3);
+    dt->mutable_internal()->set_hessian_split_score_subtract_parent(true);
+
+    std::unique_ptr<model::AbstractLearner> learner;
+    ASSERT_OK(model::GetLearner(train_config, &learner));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<AbstractModel> model,
+                         learner->TrainWithStatus(dataset));
+    const auto* gbt_model =
+        dynamic_cast<const GradientBoostedTreesModel*>(model.get());
+    ASSERT_NE(gbt_model, nullptr);
+    ASSERT_EQ(gbt_model->NumTrees(), 1);
+    const auto& root = gbt_model->decision_trees()[0]->root();
+    ASSERT_FALSE(root.neg_child()->IsLeaf())
+        << "use_hessian_gain=" << use_hessian_gain;
+    EXPECT_TRUE(root.pos_child()->IsLeaf())
+        << "use_hessian_gain=" << use_hessian_gain;
+    EXPECT_EQ(root.neg_child()->node().condition().attribute(), x_a_idx)
+        << "use_hessian_gain=" << use_hessian_gain;
+  }
+}
+
+TEST(GradientBoostedTrees, SumScoreVariableImportanceHessianMatchesVariance) {
+  // Branch A (10 rows): x_a SSE gain = 1000.
+  // Branch B (1000 rows): x_b SSE gain = 40.
+  // SUM_SCORE must rank x_a (~1000) above x_b (~40) for both LOCAL and
+  // BEST_FIRST_GLOBAL and match variance-based GBT on MSE with subtract_parent.
+  ASSERT_OK_AND_ASSIGN(
+      const dataset::VerticalDataset dataset,
+      CreateTwoBranchRegressionDataset(/*num_a=*/10, /*weight_a=*/1.f,
+                                       /*mean_a=*/100.f, /*delta_a=*/10.f,
+                                       /*num_b=*/1000, /*weight_b=*/1.f,
+                                       /*mean_b=*/0.f, /*delta_b=*/0.2f));
+
+  const auto get_sum_scores = [&](bool use_hessian_gain, bool best_first_global)
+      -> absl::StatusOr<std::vector<model::proto::VariableImportance>> {
+    model::proto::TrainingConfig train_config;
+    train_config.set_learner(GradientBoostedTreesLearner::kRegisteredName);
+    train_config.set_task(model::proto::Task::REGRESSION);
+    train_config.set_label("y");
+    train_config.add_features("branch");
+    train_config.add_features("x_a");
+    train_config.add_features("x_b");
+    auto* gbt_config = train_config.MutableExtension(
+        gradient_boosted_trees::proto::gradient_boosted_trees_config);
+    gbt_config->set_loss(proto::Loss::SQUARED_ERROR);
+    gbt_config->set_num_trees(1);
+    gbt_config->set_validation_set_ratio(0.f);
+    gbt_config->set_early_stopping(
+        proto::GradientBoostedTreesTrainingConfig::NONE);
+    gbt_config->set_use_hessian_gain(use_hessian_gain);
+    gbt_config->set_l1_regularization(0.f);
+    gbt_config->set_l2_regularization(0.f);
+    auto* dt = gbt_config->mutable_decision_tree();
+    dt->set_min_examples(2);
+    dt->set_max_depth(3);
+    if (best_first_global) {
+      dt->mutable_growing_strategy_best_first_global()->set_max_num_nodes(16);
+    }
+    dt->mutable_internal()->set_hessian_split_score_subtract_parent(true);
+
+    std::unique_ptr<model::AbstractLearner> learner;
+    RETURN_IF_ERROR(model::GetLearner(train_config, &learner));
+    ASSIGN_OR_RETURN(std::unique_ptr<AbstractModel> model,
+                     learner->TrainWithStatus(dataset));
+    return model->GetVariableImportance(
+        decision_tree::kVariableImportanceSumScore);
+  };
+
+  for (const bool best_first_global : {false, true}) {
+    ASSERT_OK_AND_ASSIGN(
+        const auto hessian_vi,
+        get_sum_scores(/*use_hessian_gain=*/true, best_first_global));
+    ASSERT_OK_AND_ASSIGN(
+        const auto variance_vi,
+        get_sum_scores(/*use_hessian_gain=*/false, best_first_global));
+    ASSERT_OK_AND_ASSIGN(
+        const double hessian_xa,
+        utils::GetVariableImportanceScore("x_a", dataset.data_spec(),
+                                          hessian_vi));
+    ASSERT_OK_AND_ASSIGN(
+        const double hessian_xb,
+        utils::GetVariableImportanceScore("x_b", dataset.data_spec(),
+                                          hessian_vi));
+    ASSERT_OK_AND_ASSIGN(
+        const double variance_xa,
+        utils::GetVariableImportanceScore("x_a", dataset.data_spec(),
+                                          variance_vi));
+    ASSERT_OK_AND_ASSIGN(
+        const double variance_xb,
+        utils::GetVariableImportanceScore("x_b", dataset.data_spec(),
+                                          variance_vi));
+    EXPECT_NEAR(hessian_xa, 1000.0, 1.0)
+        << "best_first_global=" << best_first_global;
+    EXPECT_NEAR(hessian_xb, 40.0, 0.5)
+        << "best_first_global=" << best_first_global;
+    EXPECT_NEAR(hessian_xa, variance_xa, 1e-2)
+        << "best_first_global=" << best_first_global;
+    EXPECT_NEAR(hessian_xb, variance_xb, 1e-2)
+        << "best_first_global=" << best_first_global;
+  }
 }
 
 }  // namespace

@@ -2567,8 +2567,7 @@ FindSplitLabelRegressionFeatureNumericalHistogram(
     condition->set_num_training_examples_without_weight(
         selected_examples.size());
     condition->set_num_training_examples_with_weight(
-        candidate_split.pos_label_dist.NumObservations() +
-        neg_label_dist.NumObservations());
+        label_distribution.NumObservations());
     condition->set_num_pos_training_examples_without_weight(
         candidate_split.num_positive_examples_without_weights);
     condition->set_num_pos_training_examples_with_weight(
@@ -4689,7 +4688,7 @@ absl::Status GrowTreeBestFirstGlobal(
     // Indices of examples in the node.
     SelectedExamplesRollingBuffer example_idxs;
     // Global score of the split.
-    float score;
+    double score;
     // The currently leaf node.
     NodeWithChildren* node;
     // Depth of the node.
@@ -4733,7 +4732,9 @@ absl::Status GrowTreeBestFirstGlobal(
       return absl::OkStatus();
     }
 
-    const float score = condition.split_score() * example_idxs.size();
+    STATUS_CHECK(condition.has_num_training_examples_with_weight());
+    const double score =
+        condition.split_score() * condition.num_training_examples_with_weight();
     candidate_splits.push({/*.condition =*/std::move(condition),
                            /*.example_idxs =*/example_idxs,
                            /*.score =*/score,

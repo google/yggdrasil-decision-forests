@@ -1081,6 +1081,7 @@ struct LabelHessianNumericalOneValueBucket {
         : sum_gradient_(sum_gradient),
           sum_hessian_(sum_hessian),
           sum_weights_(sum_weights),
+          inv_sum_weights_(sum_weights > 0. ? 1. / sum_weights : 0.),
           hessian_l1_(hessian_l1),
           hessian_l2_(hessian_l2),
           min_sum_hessian_in_leaf_(min_sum_hessian_in_leaf),
@@ -1094,7 +1095,7 @@ struct LabelHessianNumericalOneValueBucket {
         min_score_ = 0;
       } else {
         parent_score_ = 0;
-        min_score_ = parent_score;
+        min_score_ = parent_score * inv_sum_weights_;
       }
     }
 
@@ -1111,7 +1112,7 @@ struct LabelHessianNumericalOneValueBucket {
     }
 
     double NormalizeScore(const double score) const {
-      return score - parent_score_;
+      return (score - parent_score_) * inv_sum_weights_;
     }
 
     bool IsValidSplit(const LabelHessianNumericalScoreAccumulator& neg,
@@ -1135,6 +1136,7 @@ struct LabelHessianNumericalOneValueBucket {
     const double sum_gradient_;
     const double sum_hessian_;
     const double sum_weights_;
+    const double inv_sum_weights_;
     const double hessian_l1_;
     const double hessian_l2_;
     const double min_sum_hessian_in_leaf_ = 0.0;
@@ -1750,6 +1752,7 @@ struct LabelHessianNumericalBucket {
         : sum_gradient_(sum_gradient),
           sum_hessian_(sum_hessian),
           sum_weights_(sum_weights),
+          inv_sum_weights_(sum_weights > 0. ? 1. / sum_weights : 0.),
           hessian_l1_(hessian_l1),
           hessian_l2_(hessian_l2),
           min_sum_hessian_in_leaf_(min_sum_hessian_in_leaf),
@@ -1763,7 +1766,7 @@ struct LabelHessianNumericalBucket {
         min_score_ = 0;
       } else {
         parent_score_ = 0;
-        min_score_ = parent_score;
+        min_score_ = parent_score * inv_sum_weights_;
       }
     }
 
@@ -1780,7 +1783,7 @@ struct LabelHessianNumericalBucket {
     }
 
     double NormalizeScore(const double score) const {
-      return score - parent_score_;
+      return (score - parent_score_) * inv_sum_weights_;
     }
 
     bool IsValidSplit(const LabelHessianNumericalScoreAccumulator& neg,
@@ -1808,6 +1811,7 @@ struct LabelHessianNumericalBucket {
     const double sum_gradient_;
     const double sum_hessian_;
     const double sum_weights_;
+    const double inv_sum_weights_;
     const double hessian_l1_;
     const double hessian_l2_;
     const double min_sum_hessian_in_leaf_ = 0.0;
