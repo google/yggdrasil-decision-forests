@@ -1329,6 +1329,65 @@ TEST(DecisionTree, CheckStructureObliqueCondition) {
                               dataspec, trees));
 }
 
+TEST(DecisionTree, CheckStructureDiscretizedHigherConditionFloatRounding) {
+  auto make_tree = [](const int threshold, const bool na_value) {
+    auto tree = std::make_unique<DecisionTree>();
+    tree->CreateRoot();
+    NodeWithChildren* root = tree->mutable_root();
+    root->CreateChildren();
+    auto* condition = root->mutable_node()->mutable_condition();
+    condition->set_attribute(0);
+    condition->set_na_value(na_value);
+    condition->mutable_condition()
+        ->mutable_discretized_higher_condition()
+        ->set_threshold(threshold);
+    tree->SetLeafIndices();
+    return tree;
+  };
+
+  auto check = [&](const DataSpecification& dataspec, const int threshold,
+                   const bool na_value) {
+    std::vector<std::unique_ptr<DecisionTree>> trees;
+    trees.push_back(make_tree(threshold, na_value));
+    return CheckStructure(CheckStructureOptions::GlobalImputation(), dataspec,
+                          trees);
+  };
+
+  // Large double mean that rounds UP to float32 boundary 33554436.0f:
+  // double(mean) < 33554436.0, while static_cast<float>(mean) == 33554436.0f.
+  {
+    DataSpecification dataspec;
+    auto* col = dataset::AddColumn("a", ColumnType::DISCRETIZED_NUMERICAL,
+                                   &dataspec);
+    col->mutable_numerical()->set_mean(33554434.333333336);
+    col->mutable_discretized_numerical()->add_boundaries(33554430.f);
+    col->mutable_discretized_numerical()->add_boundaries(33554436.f);
+    col->mutable_discretized_numerical()->add_boundaries(33554440.f);
+
+    // threshold=2 corresponds to boundaries[1] == 33554436.0f.
+    EXPECT_TRUE(check(dataspec, /*threshold=*/2, /*na_value=*/true));
+    EXPECT_FALSE(check(dataspec, /*threshold=*/2, /*na_value=*/false));
+    // threshold=3 corresponds to boundaries[2] == 33554440.0f (> mean).
+    EXPECT_TRUE(check(dataspec, /*threshold=*/3, /*na_value=*/false));
+    EXPECT_FALSE(check(dataspec, /*threshold=*/3, /*na_value=*/true));
+  }
+
+  // Negative subnormal double mean that underflows to -0.0f at boundary 0.0f:
+  // double(mean) < 0.0, while static_cast<float>(mean) == -0.0f >= 0.0f.
+  {
+    DataSpecification dataspec;
+    auto* col = dataset::AddColumn("a", ColumnType::DISCRETIZED_NUMERICAL,
+                                   &dataspec);
+    col->mutable_numerical()->set_mean(-1e-46);
+    col->mutable_discretized_numerical()->add_boundaries(0.0f);
+    col->mutable_discretized_numerical()->add_boundaries(1.0f);
+
+    // threshold=1 corresponds to boundaries[0] == 0.0f.
+    EXPECT_TRUE(check(dataspec, /*threshold=*/1, /*na_value=*/true));
+    EXPECT_FALSE(check(dataspec, /*threshold=*/1, /*na_value=*/false));
+  }
+}
+
 TEST(DecisionTree, InputFeatures) {
   auto tree = std::make_unique<DecisionTree>();
   TreeBuilder builder(tree.get());

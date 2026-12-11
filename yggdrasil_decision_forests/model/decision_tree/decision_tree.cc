@@ -473,8 +473,8 @@ bool NodeWithChildren::CheckStructure(
         const float is_higher_threshold =
             attribute_spec.discretized_numerical().boundaries(
                 discretized_threshold - 1);
-        if ((attribute_spec.numerical().mean() >= is_higher_threshold) !=
-            condition.na_value()) {
+        if ((static_cast<float>(attribute_spec.numerical().mean()) >=
+             is_higher_threshold) != condition.na_value()) {
           return false;
         }
       }

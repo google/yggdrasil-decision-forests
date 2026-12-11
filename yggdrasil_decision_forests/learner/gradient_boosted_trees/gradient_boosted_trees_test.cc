@@ -3848,6 +3848,105 @@ TEST(GradientBoostedTrees, SumScoreVariableImportanceHessianMatchesVariance) {
   }
 }
 
+TEST(GradientBoostedTrees,
+     DiscretizedNumericalWithSparseObliqueFloatRoundingMean) {
+  // Build a dataset where x_disc is DISCRETIZED_NUMERICAL around 2^25
+  // (float32 ULP = 4) with double mean 33554434.333333336, which rounds UP to
+  // float32 33554436.0f. AddBucket inserts 33554436.0f verbatim as a bin
+  // boundary, so a split at that boundary sets na_value=true from float(mean)
+  // while double(mean) < 33554436.0.
+  const std::vector<std::pair<float, int>> x_disc_counts = {
+      {33554428.f, 40},
+      {33554432.f, 60},
+      {33554436.f, 100},
+      {33554440.f, 40},
+  };
+  std::string csv_content = "x_disc,x_num1,x_num2,label\n";
+  for (const auto& [val, count] : x_disc_counts) {
+    for (int i = 0; i < count; ++i) {
+      const float u1 =
+          static_cast<float>((i * 7 + 3) % count) / count * 2.f - 1.f;
+      const float u2 =
+          static_cast<float>((i * 13 + 5) % count) / count * 2.f - 1.f;
+      const absl::string_view label = (val >= 33554436.f)
+                                          ? ((u1 + u2 >= -0.8f) ? "POS" : "NEG")
+                                          : ((u1 + u2 >= 0.8f) ? "POS" : "NEG");
+      absl::StrAppend(&csv_content, static_cast<int64_t>(val), ",", u1, ",", u2,
+                      ",", label, "\n");
+    }
+  }
+  const std::string csv_path =
+      file::JoinPath(test::TmpDirectory(), "discretized_oblique_rounding.csv");
+  ASSERT_OK(file::SetContent(csv_path, csv_content));
+
+  const dataset::proto::DataSpecificationGuide guide = PARSE_TEST_PROTO(R"pb(
+    column_guides {
+      column_name_pattern: "^x_disc$"
+      type: DISCRETIZED_NUMERICAL
+    }
+    column_guides { column_name_pattern: "^x_num[12]$" type: NUMERICAL }
+    column_guides { column_name_pattern: "^label$" type: CATEGORICAL }
+  )pb");
+  dataset::proto::DataSpecification data_spec;
+  ASSERT_OK(dataset::CreateDataSpecWithStatus(absl::StrCat("csv:", csv_path),
+                                              false, guide, &data_spec));
+
+  dataset::VerticalDataset train_dataset;
+  ASSERT_OK(dataset::LoadVerticalDataset(absl::StrCat("csv:", csv_path),
+                                         data_spec, &train_dataset));
+
+  model::proto::TrainingConfig train_config;
+  train_config.set_learner(GradientBoostedTreesLearner::kRegisteredName);
+  train_config.set_task(model::proto::Task::CLASSIFICATION);
+  train_config.set_label("label");
+  auto* gbt_config = train_config.MutableExtension(
+      gradient_boosted_trees::proto::gradient_boosted_trees_config);
+  gbt_config->set_num_trees(5);
+  gbt_config->set_shrinkage(0.5f);
+  gbt_config->set_validation_set_ratio(0.0f);
+  gbt_config->set_early_stopping(
+      proto::GradientBoostedTreesTrainingConfig::NONE);
+  gbt_config->mutable_decision_tree()->set_max_depth(3);
+  gbt_config->mutable_decision_tree()->set_min_examples(5);
+  auto* oblique =
+      gbt_config->mutable_decision_tree()->mutable_sparse_oblique_split();
+  oblique->set_include_axis_aligned_splits(true);
+  oblique->set_num_projections_exponent(2.0f);
+
+  std::unique_ptr<model::AbstractLearner> learner;
+  ASSERT_OK(model::GetLearner(train_config, &learner));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<model::AbstractModel> model,
+                       learner->TrainWithStatus(train_dataset));
+  const auto* gbt_model =
+      dynamic_cast<const GradientBoostedTreesModel*>(model.get());
+  ASSERT_NE(gbt_model, nullptr);
+
+  // Confirm the model has oblique splits and still passes GlobalImputation.
+  EXPECT_FALSE(gbt_model->CheckStructure(
+      decision_tree::CheckStructureOptions::NoObliqueConditions()));
+  EXPECT_TRUE(gbt_model->CheckStructure(
+      decision_tree::CheckStructureOptions::GlobalImputation()));
+
+  // BuildFastEngine() must succeed and match slow-engine predictions,
+  // including on examples with a missing x_disc value.
+  ASSERT_OK_AND_ASSIGN(auto engine, model->BuildFastEngine());
+
+  dataset::VerticalDataset eval_dataset;
+  eval_dataset.set_data_spec(data_spec);
+  ASSERT_OK(eval_dataset.CreateColumnsFromDataspec());
+  ASSERT_OK(eval_dataset.AppendExampleWithStatus(
+      {{"x_disc", ""}, {"x_num1", "0"}, {"x_num2", "0"}, {"label", "POS"}}));
+  ASSERT_OK(eval_dataset.AppendExampleWithStatus({{"x_disc", "33554432"},
+                                                  {"x_num1", "0"},
+                                                  {"x_num2", "0"},
+                                                  {"label", "NEG"}}));
+  ASSERT_OK(eval_dataset.AppendExampleWithStatus({{"x_disc", "33554436"},
+                                                  {"x_num1", "0"},
+                                                  {"x_num2", "0"},
+                                                  {"label", "POS"}}));
+  utils::ExpectEqualPredictions(eval_dataset, *model, *engine);
+}
+
 }  // namespace
 }  // namespace gradient_boosted_trees
 }  // namespace model
