@@ -18,7 +18,9 @@
 #ifndef YGGDRASIL_DECISION_FORESTS_UTILS_UID_H_
 #define YGGDRASIL_DECISION_FORESTS_UTILS_UID_H_
 
-#include <random>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 #include "absl/random/random.h"
 #include "absl/strings/str_format.h"
@@ -35,11 +37,12 @@ inline std::string GenUniqueId() {
       absl::Uniform(bitgen, 0, 0x10000));
 }
 
-// Generates a low quality unique id.
+// Generates a low quality positive unique id that fits in a signed 64-bit
+// integer ([1, INT64_MAX]).
 inline uint64_t GenUniqueIdUint64() {
   absl::BitGen bitgen;
-  using nl = std::numeric_limits<uint64_t>;
-  return absl::Uniform(bitgen, nl::min(), nl::max());
+  return absl::Uniform<uint64_t>(absl::IntervalClosed, bitgen, 1,
+                                 std::numeric_limits<int64_t>::max());
 }
 
 }  // namespace utils

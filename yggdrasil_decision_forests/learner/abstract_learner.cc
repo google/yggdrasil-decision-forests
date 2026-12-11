@@ -357,9 +357,10 @@ absl::StatusOr<std::unique_ptr<AbstractModel>> AbstractLearner::TrainWithStatus(
     std::optional<std::reference_wrapper<const dataset::VerticalDataset>>
         valid_dataset,
     std::unique_ptr<AbstractModel> existing_model) const {
+  const proto::Metadata metadata =
+      GetMetadataWithDefaults(training_config(), existing_model.get());
   utils::usage::OnTrainingStart(train_dataset.data_spec(), training_config(),
-                                GetMetadataWithDefaults(training_config()),
-                                train_dataset.nrow());
+                                metadata, train_dataset.nrow());
   const auto begin_training = absl::Now();
 
   // Check if both the training and validation dataset have legal values.
@@ -377,6 +378,8 @@ absl::StatusOr<std::unique_ptr<AbstractModel>> AbstractLearner::TrainWithStatus(
   } else {
     LOG(INFO) << "Creating new model.";
     ASSIGN_OR_RETURN(model, TrainWithStatusImpl(train_dataset, valid_dataset));
+    model->mutable_metadata()->set_uid(metadata.uid());
+    model->mutable_metadata()->set_created_date(metadata.created_date());
     model_altered = true;
   }
 
@@ -488,8 +491,9 @@ absl::StatusOr<std::unique_ptr<AbstractModel>> AbstractLearner::TrainWithStatus(
                    dataset::SplitTypeAndPath(typed_path));
   utils::usage::OnLoadDataset(path);
 
-  utils::usage::OnTrainingStart(data_spec, training_config(),
-                                GetMetadataWithDefaults(training_config()),
+  const proto::Metadata metadata =
+      GetMetadataWithDefaults(training_config(), existing_model.get());
+  utils::usage::OnTrainingStart(data_spec, training_config(), metadata,
                                 /*num_examples=*/-1);
   const auto begin_training = absl::Now();
 
@@ -499,6 +503,9 @@ absl::StatusOr<std::unique_ptr<AbstractModel>> AbstractLearner::TrainWithStatus(
   } else {
     ASSIGN_OR_RETURN(
         model, TrainWithStatusImpl(typed_path, data_spec, typed_valid_path));
+    // Use the same identifiers as reported by OnTrainingStart.
+    model->mutable_metadata()->set_uid(metadata.uid());
+    model->mutable_metadata()->set_created_date(metadata.created_date());
   }
 
   if (training_config().postprocessors_size() > 0) {
@@ -1324,8 +1331,13 @@ dataset::LoadConfig OptimalDatasetLoadingConfig(
 }
 
 proto::Metadata GetMetadataWithDefaults(
-    const proto::TrainingConfig& training_config) {
+    const proto::TrainingConfig& training_config,
+    const AbstractModel* existing_model) {
   proto::Metadata metadata;
+  if (existing_model != nullptr) {
+    existing_model->metadata().Export(&metadata);
+    return metadata;
+  }
   metadata.CopyFrom(training_config.metadata());
 
   // Owner

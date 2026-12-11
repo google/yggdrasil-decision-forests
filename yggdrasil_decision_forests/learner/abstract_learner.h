@@ -347,9 +347,11 @@ dataset::LoadConfig OptimalDatasetLoadingConfig(
     const proto::TrainingConfigLinking& link_config);
 
 // Returns a copy of the metadata from the training config with appropriate
-// default values if no metadata is included.
+// default values if no metadata is included. If `existing_model` is set,
+// returns its metadata instead.
 proto::Metadata GetMetadataWithDefaults(
-    const proto::TrainingConfig& training_config);
+    const proto::TrainingConfig& training_config,
+    const AbstractModel* existing_model = nullptr);
 
 }  // namespace model
 }  // namespace yggdrasil_decision_forests
