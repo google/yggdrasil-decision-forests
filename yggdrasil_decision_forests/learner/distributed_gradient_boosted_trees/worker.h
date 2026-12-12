@@ -315,6 +315,12 @@ class DistributedGradientBoostedTreesWorker
 
   utils::RandomEngine random_;
 
+  // Deterministic RNG for randomized splitters (e.g., RANDOM categorical
+  // splits). Seeded from StartNewIter::seed so all training workers advance it
+  // identically per layer/weak-model, isolated from per-worker thread count
+  // differences in UpdateGradients.
+  utils::RandomEngine split_random_;
+
   // List of worker request (i.e. proto::WorkerRequest::k*) where an failure was
   // already simulate. Only for unit testing.
   //

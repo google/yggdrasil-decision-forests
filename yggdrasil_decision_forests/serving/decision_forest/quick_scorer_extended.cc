@@ -615,7 +615,8 @@ absl::Status GenericToSpecializedModel(
     GradientBoostedTreesRankingQuickScorerExtended* dst) {
   if (src.loss() != Loss::LAMBDA_MART_NDCG5 &&
       src.loss() != Loss::LAMBDA_MART_NDCG &&
-      src.loss() != Loss::XE_NDCG_MART) {
+      src.loss() != Loss::XE_NDCG_MART &&
+      src.loss() != Loss::SQUARED_ERROR) {
     return absl::InvalidArgumentError(
         "The GBDT is not trained for ranking with ranking loss.");
   }
@@ -665,7 +666,8 @@ absl::Status GenericToSpecializedModel(
     GradientBoostedTreesRankingQuickScorerExtendedHighway* dst) {
   if (src.loss() != Loss::LAMBDA_MART_NDCG5 &&
       src.loss() != Loss::LAMBDA_MART_NDCG &&
-      src.loss() != Loss::XE_NDCG_MART) {
+      src.loss() != Loss::XE_NDCG_MART &&
+      src.loss() != Loss::SQUARED_ERROR) {
     return absl::InvalidArgumentError(
         "The GBDT is not trained for ranking with ranking loss.");
   }

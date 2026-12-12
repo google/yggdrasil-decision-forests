@@ -449,6 +449,108 @@ TEST_F(DatasetAdult, ContinuousRebalancing) {
   EXPECT_NEAR(metric::LogLoss(evaluation_), 0.2765, 0.04);
 }
 
+TEST_F(DatasetAdult, RandomCategoricalSplitsDeterministicAcrossWorkers) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  auto* random_cat = spe_config->mutable_gbt()
+                         ->mutable_decision_tree()
+                         ->mutable_categorical()
+                         ->mutable_random();
+  random_cat->set_max_num_trials(64);
+
+  auto train_and_describe = [&](int num_workers, bool dynamic_rebalance) {
+    SetNumWorkers(num_workers);
+    spe_config->mutable_load_balancer()
+        ->mutable_internal()
+        ->set_random_dynamic_balancing(dynamic_rebalance);
+    TrainAndEvaluateModel();
+    auto* gbt_model =
+        dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+            model_.get());
+    CHECK(gbt_model != nullptr);
+    gbt_model->mutable_training_logs()->Clear();
+    return model_->DescriptionAndStatistics(/*full_definition=*/true);
+  };
+
+  const std::string desc_1w = train_and_describe(/*num_workers=*/1, false);
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+  const std::string desc_2w = train_and_describe(/*num_workers=*/2, false);
+  const std::string desc_5w = train_and_describe(/*num_workers=*/5, false);
+  const std::string desc_rebalance =
+      train_and_describe(/*num_workers=*/5, true);
+
+  EXPECT_EQ(desc_1w, desc_2w);
+  EXPECT_EQ(desc_1w, desc_5w);
+  EXPECT_EQ(desc_1w, desc_rebalance);
+}
+
+TEST_F(DatasetAdult, RandomCategoricalSplitsArityLimitFallback) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  auto* cat_config = spe_config->mutable_gbt()
+                         ->mutable_decision_tree()
+                         ->mutable_categorical();
+  cat_config->mutable_random()->set_max_num_trials(64);
+  TrainAndEvaluateModel();
+  auto* random_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(random_model != nullptr);
+  random_model->mutable_training_logs()->Clear();
+  const std::string desc_random =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  cat_config->mutable_cart();
+  cat_config->set_arity_limit_for_random(2);
+  // Note: num_trials uses default Random proto (max_num_trials=5000) once
+  // mutable_cart() clears the oneof, so just verify training completes with
+  // high accuracy and matches explicit RANDOM with default Random settings.
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+  auto* fallback_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(fallback_model != nullptr);
+  fallback_model->mutable_training_logs()->Clear();
+  const std::string desc_fallback =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  cat_config->mutable_random();
+  TrainAndEvaluateModel();
+  auto* default_random_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  CHECK(default_random_model != nullptr);
+  default_random_model->mutable_training_logs()->Clear();
+  const std::string desc_default_random =
+      model_->DescriptionAndStatistics(/*full_definition=*/true);
+
+  EXPECT_EQ(desc_fallback, desc_default_random);
+  EXPECT_FALSE(desc_random.empty());
+}
+
+TEST_F(DatasetAdult, UnlimitedMaxDepth) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->mutable_gbt()->mutable_decision_tree()->set_max_depth(-1);
+  spe_config->mutable_gbt()->mutable_decision_tree()->set_min_examples(200);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  ASSERT_EQ(gbt_model->NumTrees(), 10);
+  // max_depth=-1 must actually grow trees beyond a single root node.
+  EXPECT_GT(gbt_model->decision_trees()[0]->NumNodes(), 3);
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+}
+
 class DatasetIris : public utils::TrainAndTestTester {
   void SetUp() override {
     train_config_ = PARSE_TEST_PROTO(R"pb(
@@ -749,6 +851,31 @@ TEST_F(DatasetSyntheticRanking, Base) {
   YDF_TEST_METRIC(metric::NDCG(evaluation_), 0.7018, 0.0258, 0.7058);
 }
 
+TEST_F(DatasetSyntheticRanking, SquaredErrorLoss) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->mutable_gbt()->set_loss(
+      gradient_boosted_trees::proto::Loss::SQUARED_ERROR);
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::NDCG(evaluation_), 0.6);
+}
+
+TEST_F(DatasetSyntheticRanking, CategoricalGroupColumn) {
+  guide_.mutable_column_guides(0)->set_type(
+      dataset::proto::ColumnType::CATEGORICAL);
+  // Split train/test from the same file so categorical group IDs appear in the
+  // training dataspec dictionary (disjoint test groups would all map to OOD).
+  dataset_test_filename_ = "";
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::NDCG(evaluation_), 0.6);
+}
+
 TEST_F(DatasetSyntheticRanking, ResumeTrainingFromCheckpoint) {
   // Use 8 workers so prediction checkpoints are split into multiple shards.
   *deployment_config_.mutable_distribute() = PARSE_TEST_PROTO(R"pb(
@@ -890,7 +1017,24 @@ TEST(CheckConfiguration, SuccessIfNoDiscretization) {
   model::proto::DeploymentConfig deployment_config;
   deployment_config.set_cache_path(
       file::JoinPath(test::TmpDirectory(), "working_directory"));
-  EXPECT_OK(internal::CheckConfiguration(deployment_config, data_spec));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
+  EXPECT_OK(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config));
+}
+
+TEST(CheckConfiguration, FailsIfUseHessianGain) {
+  dataset::proto::DataSpecification data_spec = PARSE_TEST_PROTO(R"pb(
+    columns { type: NUMERICAL name: "num" }
+  )pb");
+  model::proto::DeploymentConfig deployment_config;
+  deployment_config.set_cache_path(
+      file::JoinPath(test::TmpDirectory(), "working_directory"));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
+  spe_config.mutable_gbt()->set_use_hessian_gain(true);
+  EXPECT_THAT(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("use_hessian_gain")));
 }
 
 TEST(CheckConfiguration, FailsIfDiscretization) {
@@ -904,8 +1048,9 @@ TEST(CheckConfiguration, FailsIfDiscretization) {
   model::proto::DeploymentConfig deployment_config;
   deployment_config.set_cache_path(
       file::JoinPath(test::TmpDirectory(), "working_directory"));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
   const auto check_configuration_result =
-      internal::CheckConfiguration(deployment_config, data_spec);
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config);
   EXPECT_THAT(check_configuration_result,
               StatusIs(absl::StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("discnum1"), HasSubstr("discnum2"),

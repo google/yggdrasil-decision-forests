@@ -16,10 +16,12 @@
 #include "yggdrasil_decision_forests/learner/decision_tree/utils.h"
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 
-#include "yggdrasil_decision_forests/utils/concurrency.h"
+#include "yggdrasil_decision_forests/learner/decision_tree/decision_tree.pb.h"
 #include "yggdrasil_decision_forests/model/decision_tree/decision_tree.pb.h"
 #include "yggdrasil_decision_forests/utils/bitmap.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
@@ -80,6 +82,22 @@ void SetPositiveAttributeSetOfCategoricalContainsCondition(
   }
   SetPositiveAttributeSetOfCategoricalContainsCondition(
       positive_attribute_value, num_attribute_classes, condition);
+}
+
+std::function<int(int active_dictionary_size)>
+NumTrialsForRandomCategoricalSplit(const proto::Categorical::Random& config) {
+  const float num_trial_exponent = config.num_trial_exponent();
+  const float num_trial_offset = config.num_trial_offset();
+  const int max_num_trials = config.max_num_trials();
+  return [num_trial_exponent, num_trial_offset,
+          max_num_trials](const int active_dictionary_size) {
+    const double num_trials =
+        num_trial_offset +
+        std::pow(static_cast<double>(active_dictionary_size),
+                 static_cast<double>(num_trial_exponent));
+    return static_cast<int>(
+        std::min<double>(num_trials, static_cast<double>(max_num_trials)));
+  };
 }
 
 }  // namespace decision_tree

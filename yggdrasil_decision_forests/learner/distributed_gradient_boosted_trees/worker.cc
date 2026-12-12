@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -486,20 +487,19 @@ absl::Status DistributedGradientBoostedTreesWorker::GetLabelStatistics(
           distributed_decision_tree::LabelAccessorType::kAutomatic,
           answer->mutable_label_statistics(), thread_pool_.get()));
     } break;
-    case model::proto::Task::REGRESSION: {
+    case model::proto::Task::REGRESSION:
+    case model::proto::Task::RANKING: {
+      const auto labels =
+          (welcome_.train_config().task() == model::proto::Task::RANKING)
+              ? dataset_->ranking_labels()
+              : dataset_->regression_labels();
       distributed_decision_tree::RegressionLabelAccessor label_accessor(
-          dataset_->regression_labels(), dataset_->weights());
+          labels, dataset_->weights());
 
       RETURN_IF_ERROR(distributed_decision_tree::AggregateLabelStatistics(
-          label_accessor, welcome_.train_config().task(),
+          label_accessor, model::proto::Task::REGRESSION,
           distributed_decision_tree::LabelAccessorType::kAutomatic,
           answer->mutable_label_statistics(), thread_pool_.get()));
-    } break;
-    case model::proto::Task::RANKING: {
-      // The ranking loss does not use label statistics, but CreateCheckpoint
-      // needs num_examples to shard worker predictions.
-      answer->mutable_label_statistics()->set_num_examples(
-          dataset_->num_examples());
     } break;
     default:
       return absl::InvalidArgumentError(absl::StrCat(
@@ -592,6 +592,7 @@ absl::Status DistributedGradientBoostedTreesWorker::StartNewIter(
   iter_uid_ = request.iter_uid();
   seed_ = request.seed();
   random_.seed(seed_);
+  split_random_.seed(seed_);
 
   // Computes the initial gradient.
   switch (welcome_.train_config().task()) {
@@ -729,6 +730,7 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
   for (int weak_model_idx = 0; weak_model_idx < weak_models_.size();
        weak_model_idx++) {
     auto& weak_model = weak_models_[weak_model_idx];
+    const int64_t weak_model_seed = static_cast<int64_t>(split_random_());
 
     // Look for the splits.
     RETURN_IF_ERROR(weak_model.tree_builder->FindBestSplitsWithThreadPool(
@@ -736,7 +738,8 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
          weak_model.example_to_node, welcome_.dataspec(),
          *weak_model.label_accessor.get(), weak_model.label_stats_per_node,
          weak_model.has_multiple_node_idxs, dataset_.get(),
-         &splits_per_weak_models[weak_model_idx]},
+         &splits_per_weak_models[weak_model_idx],
+         /*attribute_priority_per_node=*/nullptr, weak_model_seed},
         unique_active_features_per_weak_models[weak_model_idx],
         thread_pool_.get(), &mutex_splits_per_weak_models, &done_find_splits,
         &worker_status));

@@ -154,13 +154,21 @@ absl::StatusOr<std::unique_ptr<DatasetCacheReader>> DatasetCacheReader::Create(
   }
 
   if (cache->meta_data_.has_group_column_idx()) {
-    LOG(INFO) << "Loading hash group in memory";
+    LOG(INFO) << "Loading ranking group in memory";
     const auto group_column_idx = cache->meta_data_.group_column_idx();
     const auto& group_column_metadata =
         cache->meta_data_.columns(group_column_idx);
-    if (group_column_metadata.type_case() !=
-        proto::CacheMetadata_Column::kHash) {
-      return absl::InvalidArgumentError("Group column must be of type HASH.");
+    uint64_t max_group_value = 0;
+    switch (group_column_metadata.type_case()) {
+      case proto::CacheMetadata_Column::kHash:
+        max_group_value = kMaxValueHashType;
+        break;
+      case proto::CacheMetadata_Column::kCategorical:
+        max_group_value = group_column_metadata.categorical().num_values();
+        break;
+      default:
+        return absl::InvalidArgumentError(
+            "Group column must be of type HASH or CATEGORICAL.");
     }
 
     std::vector<RankingGroupType> data;
@@ -170,7 +178,7 @@ absl::StatusOr<std::unique_ptr<DatasetCacheReader>> DatasetCacheReader::Create(
                        absl::StrCat(kFilenameColumn, group_column_idx),
                        kFilenameShardNoUnderscore),
         /*max_value=*/
-        kMaxValueHashType,
+        max_group_value,
         /*begin_shard_idx=*/0,
         /*end_shard_idx=*/
         cache->meta_data_.num_shards_in_feature_cache(), &data));

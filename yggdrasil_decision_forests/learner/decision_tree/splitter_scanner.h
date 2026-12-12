@@ -1498,7 +1498,6 @@ SplitSearchResult ScanSplitsPresortedSparse(
 template <typename ExampleBucketSet, typename LabelScoreAccumulator>
 SplitSearchResult ScanSplitsRandomBuckets(
     const typename ExampleBucketSet::FeatureBucketType::Filler& feature_filler,
-    const typename ExampleBucketSet::LabelBucketType::Filler& label_filler,
     const typename ExampleBucketSet::LabelBucketType::Initializer& initializer,
     const ExampleBucketSet& example_bucket_set,
     const SignedExampleIdx num_examples, const int min_num_obs,
@@ -1862,7 +1861,7 @@ SplitSearchResult FindBestSplitRandom(
 
   // Scan buckets.
   return ScanSplitsRandomBuckets<ExampleBucketSet, LabelBucketSet>(
-      feature_filler, label_filler, initializer, example_set_accumulator,
+      feature_filler, initializer, example_set_accumulator,
       selected_examples.size(), min_num_obs, attribute_idx, num_trials_fn,
       condition, cache, random);
 }

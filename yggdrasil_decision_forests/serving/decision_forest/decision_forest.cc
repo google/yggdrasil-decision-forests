@@ -1005,7 +1005,8 @@ absl::Status GenericToSpecializedModel(
     GradientBoostedTreesRankingNumericalOnly* dst) {
   if ((src.loss() != Loss::LAMBDA_MART_NDCG5 &&
        src.loss() != Loss::LAMBDA_MART_NDCG &&
-       src.loss() != Loss::XE_NDCG_MART) ||
+       src.loss() != Loss::XE_NDCG_MART &&
+       src.loss() != Loss::SQUARED_ERROR) ||
       src.initial_predictions().size() != 1) {
     return absl::InvalidArgumentError("The GBT is not trained for ranking.");
   }
@@ -1027,7 +1028,8 @@ absl::Status GenericToSpecializedModel(
     GradientBoostedTreesRankingNumericalAndCategorical* dst) {
   if ((src.loss() != Loss::LAMBDA_MART_NDCG5 &&
        src.loss() != Loss::LAMBDA_MART_NDCG &&
-       src.loss() != Loss::XE_NDCG_MART) ||
+       src.loss() != Loss::XE_NDCG_MART &&
+       src.loss() != Loss::SQUARED_ERROR) ||
       src.initial_predictions().size() != 1) {
     return absl::InvalidArgumentError("The GBT is not trained for ranking.");
   }
@@ -1252,7 +1254,8 @@ absl::Status GenericToSpecializedModel(const GradientBoostedTreesModel& src,
                                        GradientBoostedTreesRanking* dst) {
   if ((src.loss() != Loss::LAMBDA_MART_NDCG5 &&
        src.loss() != Loss::LAMBDA_MART_NDCG &&
-       src.loss() != Loss::XE_NDCG_MART) ||
+       src.loss() != Loss::XE_NDCG_MART &&
+       src.loss() != Loss::SQUARED_ERROR) ||
       src.initial_predictions().size() != 1) {
     return absl::InvalidArgumentError(
         "The Gradient Boosted Tree is not trained for ranking.");
