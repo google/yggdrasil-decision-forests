@@ -754,9 +754,9 @@ keras==3.12.4 ; python_full_version < '3.11' and platform_machine != 'aarch64' \
     --hash=sha256:4b192bc123854d5b70ccd07c79a77119fe20deb79ddd02c4c73f821bd838b1b3 \
     --hash=sha256:5570a3136a202ce1ea3956a697f3b085d2ab22e1102742cb22a3c6039c8db38e
     # via tensorflow
-keras==3.15.1 ; python_full_version >= '3.11' and python_full_version < '3.13' and platform_machine != 'aarch64' \
-    --hash=sha256:836460e480930acbd19bb7a17e62f9ecad40e8a9af9a651fc8d0586a96d27e20 \
-    --hash=sha256:92ae7c1dd7f61041953dc2d42253181ee099086f0b58ae36fcf98147a6f08a29
+keras==3.16.0 ; python_full_version >= '3.11' and python_full_version < '3.13' and platform_machine != 'aarch64' \
+    --hash=sha256:508d8d8ac8a98f5929b7dcca6612337605e04a81e51ded3418ae19e463ab02c0 \
+    --hash=sha256:f79877ec97dd8c654dd1ac35f8ed4fa28f0bd35997789ee34d16543457089f88
     # via tensorflow
 libclang==18.1.1 ; python_full_version < '3.13' and platform_machine != 'aarch64' \
     --hash=sha256:0b2e143f0fac830156feb56f9231ff8338c20aecfe72b4ffe96f19e5a1dbb69a \
@@ -1190,9 +1190,9 @@ numpy==2.5.4 ; python_full_version >= '3.12' \
     #   tensorstore
     #   treescope
     #   xarray
-opentelemetry-api==1.45.1 \
-    --hash=sha256:aa38ed19bcc084ba42782a73255b3582283eced7ad6dddbd6695189e69adfb75 \
-    --hash=sha256:b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb
+opentelemetry-api==1.45.2 \
+    --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
+    --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
     # via fastapi
 opt-einsum==3.4.0 ; (python_full_version < '3.13' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin' and sys_platform != 'win32') or sys_platform == 'darwin' \
     --hash=sha256:69bb92469f86a1565195ece4ac0323943e83477171b91d24c35afe028a90d7cd \
