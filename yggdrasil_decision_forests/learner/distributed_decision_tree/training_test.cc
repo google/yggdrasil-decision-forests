@@ -558,6 +558,128 @@ TEST_F(AdultClassificationDataset, End2EndTrainClassification_5Threads) {
   GenericTrainingLoop(&label_accessor, this, /*num_threads=*/5);
 }
 
+TEST_F(AdultClassificationDataset, RandomCategoricalSplitDeterminism) {
+  dt_config_.mutable_categorical()->mutable_random()->set_max_num_trials(64);
+  utils::concurrency::ThreadPool thread_pool(4,
+                                             {.name_prefix = std::string("")});
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+  ClassificationLabelAccessor label_accessor(
+      dataset_->categorical_labels(), dataset_->weights(), /*num_classes=*/3);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+
+  // Categorical features in adult: 1 (workclass), 3 (education), 5 (marital).
+  const std::vector<std::vector<int>> cat_features = {{1, 3, 5}};
+  SplitPerOpenNode splits_single_thread;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {cat_features, example_to_node, data_spec_, label_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(), &splits_single_thread,
+       /*attribute_priority_per_node=*/nullptr, /*random_seed=*/12345}));
+  EXPECT_EQ(NumValidSplits(splits_single_thread), 1);
+  EXPECT_GT(splits_single_thread.front().condition.split_score(), 0.f);
+  EXPECT_GT(splits_single_thread.front().label_statistics[0].num_examples(), 0);
+  EXPECT_GT(splits_single_thread.front().label_statistics[1].num_examples(), 0);
+
+  SplitPerOpenNode splits_multi_thread;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {cat_features, example_to_node, data_spec_, label_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(), &splits_multi_thread,
+       /*attribute_priority_per_node=*/nullptr, /*random_seed=*/12345},
+      &thread_pool));
+  EXPECT_THAT(splits_multi_thread.front().condition,
+              test::EqualsProto(splits_single_thread.front().condition));
+  EXPECT_THAT(
+      splits_multi_thread.front().label_statistics[0],
+      test::EqualsProto(splits_single_thread.front().label_statistics[0]));
+  EXPECT_THAT(
+      splits_multi_thread.front().label_statistics[1],
+      test::EqualsProto(splits_single_thread.front().label_statistics[1]));
+
+  // Arity limit fallback: CART config with arity_limit_for_random=2 should
+  // produce the exact same split as explicit RANDOM.
+  auto arity_dt_config = dt_config_;
+  arity_dt_config.mutable_categorical()->mutable_cart();
+  arity_dt_config.mutable_categorical()->set_arity_limit_for_random(2);
+  auto arity_tree_builder =
+      TreeBuilder::Create(config_, config_link_, arity_dt_config).value();
+  SplitPerOpenNode splits_arity_fallback;
+  ASSERT_OK(arity_tree_builder->FindBestSplits(
+      {cat_features, example_to_node, data_spec_, label_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(),
+       &splits_arity_fallback, /*attribute_priority_per_node=*/nullptr,
+       /*random_seed=*/12345}));
+  EXPECT_THAT(splits_arity_fallback.front().condition,
+              test::EqualsProto(splits_single_thread.front().condition));
+}
+
+TEST_F(AdultClassificationDataset, RandomCategoricalSplitSkipsNonTargetNodes) {
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+  ClassificationLabelAccessor label_accessor(
+      dataset_->categorical_labels(), dataset_->weights(), /*num_classes=*/3);
+
+  dt_config_.mutable_categorical()->mutable_random()->set_max_num_trials(32);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  decision_tree::proto::LabelStatistics root_label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(
+      label_accessor, &root_label_stats, &thread_pool));
+  ASSERT_OK(tree_builder->SetRootValue(root_label_stats));
+
+  // Split the root node so layer 1 has two open nodes.
+  SplitPerOpenNode root_splits;
+  ASSERT_OK(
+      tree_builder->FindBestSplits({{{1 /*workclass*/}},
+                                    example_to_node,
+                                    data_spec_,
+                                    label_accessor,
+                                    {root_label_stats},
+                                    /*has_multiple_node_idxs_=*/false,
+                                    dataset_.get(),
+                                    &root_splits,
+                                    /*attribute_priority_per_node=*/nullptr,
+                                    /*random_seed=*/123}));
+  ASSERT_EQ(NumValidSplits(root_splits), 1);
+
+  ASSERT_OK_AND_ASSIGN(const auto node_remapping,
+                       tree_builder->ApplySplitToTree(root_splits));
+  ASSERT_EQ(node_remapping.num_dst_nodes, 2);
+
+  SplitEvaluationPerOpenNode split_evaluation;
+  ASSERT_OK(EvaluateSplits(example_to_node, root_splits, &split_evaluation,
+                           dataset_.get(), &thread_pool));
+  NumExamplesPerNode num_examples_per_node;
+  ASSERT_OK(UpdateExampleNodeMap(root_splits, split_evaluation, node_remapping,
+                                 &example_to_node, &thread_pool,
+                                 &num_examples_per_node));
+  LabelStatsPerNode layer_1_label_stats;
+  ASSERT_OK(UpdateLabelStatistics(root_splits, node_remapping,
+                                  num_examples_per_node, &layer_1_label_stats,
+                                  /*allow_statistics_correction=*/true));
+
+  // Only request the categorical feature on open node 1 (node 0 is non-target).
+  SplitPerOpenNode layer_1_splits;
+  ASSERT_OK(
+      tree_builder->FindBestSplits({{{}, {6 /*occupation*/}},
+                                    example_to_node,
+                                    data_spec_,
+                                    label_accessor,
+                                    layer_1_label_stats,
+                                    /*has_multiple_node_idxs_=*/true,
+                                    dataset_.get(),
+                                    &layer_1_splits,
+                                    /*attribute_priority_per_node=*/nullptr,
+                                    /*random_seed=*/456}));
+  ASSERT_EQ(layer_1_splits.size(), 2);
+  EXPECT_FALSE(IsSplitValid(layer_1_splits[0]));
+  EXPECT_TRUE(IsSplitValid(layer_1_splits[1]));
+  EXPECT_EQ(layer_1_splits[1].condition.attribute(), 6);
+}
+
 class AbaloneRegressionDataset : public ::testing::Test {
  public:
   void SetUp() override {
@@ -596,6 +718,41 @@ TEST_F(AbaloneRegressionDataset, End2EndTrainRegression) {
   RegressionLabelAccessor label_accessor(dataset_->regression_labels(),
                                          dataset_->weights());
   GenericTrainingLoop(&label_accessor, this);
+}
+
+TEST_F(AbaloneRegressionDataset, End2EndTrainRegressionRandomCategorical) {
+  dt_config_.mutable_categorical()->mutable_random()->set_max_num_trials(32);
+  RegressionLabelAccessor label_accessor(dataset_->regression_labels(),
+                                         dataset_->weights());
+  GenericTrainingLoop(&label_accessor, this);
+}
+
+TEST_F(AbaloneRegressionDataset,
+       RandomCategoricalSplitRegressionWithHessian) {
+  dt_config_.mutable_categorical()->mutable_random()->set_max_num_trials(32);
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  const std::vector<float> hessians(dataset_->num_examples(), 1.0f);
+  RegressionWithHessianLabelAccessor label_accessor(
+      dataset_->regression_labels(), hessians, dataset_->weights());
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_,
+                          LabelAccessorType::kNumericalWithHessian)
+          .value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+  // Column 0 is "Type" (categorical) in abalone.csv.
+  SplitPerOpenNode splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{{0}}, example_to_node, data_spec_, label_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(), &splits,
+       /*attribute_priority_per_node=*/nullptr, /*random_seed=*/42}));
+  EXPECT_EQ(NumValidSplits(splits), 1);
+  EXPECT_GT(splits.front().condition.split_score(), 0.f);
+  EXPECT_GT(splits.front().label_statistics[0].num_examples(), 0);
+  EXPECT_GT(splits.front().label_statistics[1].num_examples(), 0);
 }
 
 }  // namespace

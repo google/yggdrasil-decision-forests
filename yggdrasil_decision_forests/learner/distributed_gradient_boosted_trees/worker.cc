@@ -17,9 +17,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +60,7 @@
 #include "yggdrasil_decision_forests/utils/distribute/core.h"
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/protobuf.h"
+#include "yggdrasil_decision_forests/utils/random.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
 #include "yggdrasil_decision_forests/utils/synchronization_primitives.h"
 #include "yggdrasil_decision_forests/utils/uid.h"
@@ -729,6 +732,11 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
   for (int weak_model_idx = 0; weak_model_idx < weak_models_.size();
        weak_model_idx++) {
     auto& weak_model = weak_models_[weak_model_idx];
+    std::seed_seq seed_seq{
+        static_cast<uint32_t>(seed_),
+        static_cast<uint32_t>(weak_model.tree_builder->tree().MaximumDepth()),
+        static_cast<uint32_t>(weak_model_idx)};
+    const uint32_t weak_model_seed = utils::RandomEngine(seed_seq)();
 
     // Look for the splits.
     RETURN_IF_ERROR(weak_model.tree_builder->FindBestSplitsWithThreadPool(
@@ -736,7 +744,8 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
          weak_model.example_to_node, welcome_.dataspec(),
          *weak_model.label_accessor.get(), weak_model.label_stats_per_node,
          weak_model.has_multiple_node_idxs, dataset_.get(),
-         &splits_per_weak_models[weak_model_idx]},
+         &splits_per_weak_models[weak_model_idx],
+         /*attribute_priority_per_node=*/nullptr, weak_model_seed},
         unique_active_features_per_weak_models[weak_model_idx],
         thread_pool_.get(), &mutex_splits_per_weak_models, &done_find_splits,
         &worker_status));
