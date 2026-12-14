@@ -1,18 +1,23 @@
 package ydf;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
+import java.io.IOException;
+import java.io.InputStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import ydf.models.TestModelAbaloneRegressionGBDTV2Routing;
 import ydf.models.TestModelAbaloneRegressionRFSmallRouting;
 import ydf.models.TestModelAdultBinaryClassGBDTCalibratedProbaRouting;
+import ydf.models.TestModelAdultBinaryClassGBDTObliqueProbaRouting;
 import ydf.models.TestModelAdultBinaryClassGBDTV2ClassRouting;
 import ydf.models.TestModelAdultBinaryClassGBDTV2ProbaRouting;
 import ydf.models.TestModelAdultBinaryClassGBDTV2ScoreRouting;
 import ydf.models.TestModelAdultBinaryClassRFNWTASmallClassRouting;
 import ydf.models.TestModelAdultBinaryClassRFNWTASmallProbaRouting;
+import ydf.models.TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime;
 import ydf.models.TestModelAdultBinaryClassRFNWTASmallScoreRouting;
 import ydf.models.TestModelAdultBinaryClassRFWTASmallClassRouting;
 import ydf.models.TestModelAdultBinaryClassRFWTASmallProbaRouting;
@@ -178,6 +183,36 @@ public class JavaPredTest {
                 .UNITED_STATES);
     float expected = -3.96557950f;
     assertThat(TestModelAdultBinaryClassGBDTV2ScoreRouting.predict(instance))
+        .isWithin(0.00001f)
+        .of(expected);
+  }
+
+  @Test
+  public void testAdultBinaryClassGBDTObliqueProbaRouting_knownOutput() {
+    var instance =
+        new TestModelAdultBinaryClassGBDTObliqueProbaRouting.Instance(
+            /* age= */ 39,
+            /* workclass= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureWorkclass
+                .STATE_GOV,
+            /* fnlwgt= */ 77516,
+            /* education= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureEducation
+                .BACHELORS,
+            /* educationNum= */ 13,
+            /* maritalStatus= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting
+                .FeatureMaritalStatus.NEVER_MARRIED,
+            /* occupation= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureOccupation
+                .ADM_CLERICAL,
+            /* relationship= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureRelationship
+                .NOT_IN_FAMILY,
+            /* race= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureRace.WHITE,
+            /* sex= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting.FeatureSex.MALE,
+            /* capitalGain= */ 2174,
+            /* capitalLoss= */ 0,
+            /* hoursPerWeek= */ 40,
+            /* nativeCountry= */ TestModelAdultBinaryClassGBDTObliqueProbaRouting
+                .FeatureNativeCountry.UNITED_STATES);
+    float expected = 0.03093987f;
+    assertThat(TestModelAdultBinaryClassGBDTObliqueProbaRouting.predict(instance))
         .isWithin(0.00001f)
         .of(expected);
   }
@@ -363,6 +398,54 @@ public class JavaPredTest {
                 .FeatureNativeCountry.UNITED_STATES);
     float expected = 0.01538462f;
     assertThat(TestModelAdultBinaryClassRFNWTASmallScoreRouting.predict(instance))
+        .isWithin(0.00001f)
+        .of(expected);
+  }
+
+  @Test
+  public void testAdultBinaryClassRFNWTASmallProbaRoutingRuntime_knownOutput() throws IOException {
+    var instance =
+        new TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.Instance(
+            /* age= */ 39,
+            /* workclass= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureWorkclass.STATE_GOV,
+            /* fnlwgt= */ 77516,
+            /* education= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureEducation.BACHELORS,
+            /* educationNum= */ 13,
+            /* maritalStatus= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureMaritalStatus.NEVER_MARRIED,
+            /* occupation= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureOccupation.ADM_CLERICAL,
+            /* relationship= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureRelationship.NOT_IN_FAMILY,
+            /* race= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.FeatureRace.WHITE,
+            /* sex= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.FeatureSex.MALE,
+            /* capitalGain= */ 2174,
+            /* capitalLoss= */ 0,
+            /* hoursPerWeek= */ 40,
+            /* nativeCountry= */ TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime
+                .FeatureNativeCountry.UNITED_STATES);
+
+    assertThat(
+            TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.getInstance().isInitialized())
+        .isFalse();
+    assertThrows(
+        IllegalStateException.class,
+        () -> TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.predict(instance));
+
+    try (InputStream stream =
+        TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.class.getResourceAsStream(
+            "TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntimeData.bin")) {
+      assertThat(stream).isNotNull();
+      TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.maybeInit(stream);
+    }
+
+    assertThat(
+            TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.getInstance().isInitialized())
+        .isTrue();
+    float expected = 0.01538462f;
+    assertThat(TestModelAdultBinaryClassRFNWTASmallProbaRoutingRuntime.predict(instance))
         .isWithin(0.00001f)
         .of(expected);
   }
@@ -603,5 +686,84 @@ public class JavaPredTest {
     assertThat(TestModelAbaloneRegressionGBDTV2Routing.predict(instance))
         .isWithin(0.00001f)
         .of(expected);
+  }
+
+  @Test
+  public void testAbaloneRegressionGBDTV2Routing_floatEdgeCases() {
+    var posZero =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f);
+    var negZero =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            -0.0f,
+            -0.0f,
+            -0.0f,
+            -0.0f,
+            -0.0f,
+            -0.0f,
+            -0.0f);
+    var negative =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            -1.0f,
+            -1.0f,
+            -1.0f,
+            -1.0f,
+            -1.0f,
+            -1.0f,
+            -1.0f);
+    var negInf =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            Float.NEGATIVE_INFINITY);
+    var posInf =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY,
+            Float.POSITIVE_INFINITY);
+    var maxFloat =
+        new TestModelAbaloneRegressionGBDTV2Routing.Instance(
+            TestModelAbaloneRegressionGBDTV2Routing.FeatureType.M,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE,
+            Float.MAX_VALUE);
+
+    float posZeroPred = TestModelAbaloneRegressionGBDTV2Routing.predict(posZero);
+    float negZeroPred = TestModelAbaloneRegressionGBDTV2Routing.predict(negZero);
+    float negativePred = TestModelAbaloneRegressionGBDTV2Routing.predict(negative);
+    float negInfPred = TestModelAbaloneRegressionGBDTV2Routing.predict(negInf);
+    float posInfPred = TestModelAbaloneRegressionGBDTV2Routing.predict(posInf);
+    float maxFloatPred = TestModelAbaloneRegressionGBDTV2Routing.predict(maxFloat);
+
+    assertThat(Float.floatToRawIntBits(negZeroPred))
+        .isEqualTo(Float.floatToRawIntBits(posZeroPred));
+    assertThat(Float.floatToRawIntBits(negativePred))
+        .isEqualTo(Float.floatToRawIntBits(negInfPred));
+    assertThat(Float.floatToRawIntBits(posInfPred))
+        .isEqualTo(Float.floatToRawIntBits(maxFloatPred));
+    assertThat(negInfPred).isLessThan(posInfPred);
   }
 }
