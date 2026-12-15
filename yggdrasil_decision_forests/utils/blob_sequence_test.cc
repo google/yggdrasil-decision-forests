@@ -21,7 +21,11 @@
 #include "gtest/gtest.h"
 #include "absl/log/check.h"
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
+#include "yggdrasil_decision_forests/utils/bytestream.h"
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/test.h"
 
@@ -29,6 +33,35 @@ namespace yggdrasil_decision_forests {
 namespace utils {
 namespace blob_sequence {
 namespace {
+
+std::string CreateGZipBlobSequence() {
+  StringOutputByteStream stream;
+  Writer writer = Writer::Create(&stream, Compression::kGZIP).value();
+  CHECK_OK(writer.Write("HELLO"));
+  CHECK_OK(writer.Write(""));
+  CHECK_OK(writer.Write("WORLD"));
+  CHECK_OK(writer.Close());
+  return std::string(stream.ToString());
+}
+
+// Reads all the blobs of the blob sequence "content".
+absl::Status ReadAllBlobs(absl::string_view content) {
+  StringViewInputByteStream stream(content);
+  absl::StatusOr<Reader> reader = Reader::Create(&stream);
+  if (!reader.ok()) {
+    return reader.status();
+  }
+  std::string blob;
+  while (true) {
+    const absl::StatusOr<bool> has_blob = reader->Read(&blob);
+    if (!has_blob.ok()) {
+      return has_blob.status();
+    }
+    if (!*has_blob) {
+      return reader->Close();
+    }
+  }
+}
 
 TEST(BlobSequence, BlockSize) {
   EXPECT_EQ(sizeof(internal::FileHeader), 8);
@@ -105,6 +138,23 @@ TEST(BlobSequence, NotABs) {
   EXPECT_THAT(blob_sequence::Reader::Create(input_stream.get()).status(),
               test::StatusIs(absl::StatusCode::kInvalidArgument));
   CHECK_OK(input_stream->Close());
+}
+
+TEST(BlobSequence, TruncatedGZipBlobSequenceFails) {
+  const std::string content = CreateGZipBlobSequence();
+  ASSERT_OK(ReadAllBlobs(content));
+  // Truncates the gzip data that follows the uncompressed file header.
+  for (auto size = sizeof(internal::FileHeader); size < content.size();
+       size++) {
+    EXPECT_THAT(ReadAllBlobs(absl::string_view(content).substr(0, size)),
+                test::StatusIs(absl::StatusCode::kDataLoss));
+  }
+}
+
+TEST(BlobSequence, GZipBlobSequenceWithTrailingDataFails) {
+  const std::string content = absl::StrCat(CreateGZipBlobSequence(), "garbage");
+  EXPECT_THAT(ReadAllBlobs(content),
+              test::StatusIs(absl::StatusCode::kDataLoss));
 }
 
 }  // namespace

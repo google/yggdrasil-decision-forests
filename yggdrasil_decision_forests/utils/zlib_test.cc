@@ -24,9 +24,13 @@
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "yggdrasil_decision_forests/utils/bytestream.h"
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/logging.h"
@@ -45,6 +49,34 @@ std::string HelloPath() {
       "yggdrasil_decision_forests/test_data/dataset/"
       "hello.txt.gz");
 }
+
+std::string GZipCompress(absl::string_view content) {
+  StringOutputByteStream compressed;
+  std::unique_ptr<GZipOutputByteStream> stream =
+      GZipOutputByteStream::Create(&compressed).value();
+  CHECK_OK(stream->Write(content));
+  CHECK_OK(stream->Close());
+  return std::string(compressed.ToString());
+}
+
+absl::StatusOr<std::string> GZipDecompress(absl::string_view compressed,
+                                           size_t buffer_size = 1024 * 1024) {
+  StringViewInputByteStream compressed_stream(compressed);
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream, buffer_size).value();
+  return stream->ReadAll();
+}
+
+// Input stream that reports an invalid negative number of read bytes.
+class NegativeCountInputByteStream : public InputByteStream {
+ public:
+  absl::StatusOr<int> ReadUpTo(char* buffer, int max_read) override {
+    return -1;
+  }
+  absl::StatusOr<bool> ReadExactly(char* buffer, int num_read) override {
+    return absl::UnimplementedError("Not implemented");
+  }
+};
 
 TEST(GZip, ReadAll) {
   auto file_stream = file::OpenInputFile(HelloPath()).value();
@@ -141,6 +173,110 @@ TEST_P(GZipTestCaseTest, WriteAndRead) {
     EXPECT_OK(file_stream->Close());
     EXPECT_EQ(content + content, read_content);
   }
+}
+
+class GZipConcatenatedMembersTest : public TestWithParam<size_t> {};
+
+TEST_P(GZipConcatenatedMembersTest, ReadsAllMembers) {
+  const std::string compressed = absl::StrCat(
+      GZipCompress("hello "), GZipCompress(""), GZipCompress("world"));
+  ASSERT_OK_AND_ASSIGN(const std::string content,
+                       GZipDecompress(compressed, /*buffer_size=*/GetParam()));
+  EXPECT_EQ(content, "hello world");
+}
+
+INSTANTIATE_TEST_SUITE_P(BufferSizes, GZipConcatenatedMembersTest,
+                         testing::Values(1, 7, 1024 * 1024),
+                         [](const testing::TestParamInfo<size_t>& info) {
+                           return absl::StrCat("BufferSize", info.param);
+                         });
+
+TEST(GZip, FailsOnTrailingGarbage) {
+  const std::string compressed = absl::StrCat(GZipCompress("hello"), "garbage");
+  StringViewInputByteStream compressed_stream(compressed);
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream).value();
+  char buffer[5];
+
+  ASSERT_OK_AND_ASSIGN(const bool has_content, stream->ReadExactly(buffer, 5));
+  EXPECT_TRUE(has_content);
+  EXPECT_EQ(absl::string_view(buffer, 5), "hello");
+  EXPECT_THAT(stream->ReadUpTo(buffer, 5).status(),
+              StatusIs(absl::StatusCode::kDataLoss, "incorrect header check"));
+}
+
+TEST(GZip, FailsOnTrailingZeroPadding) {
+  const std::string compressed =
+      absl::StrCat(GZipCompress("hello"), std::string(4, '\0'));
+  EXPECT_THAT(GZipDecompress(compressed).status(),
+              StatusIs(absl::StatusCode::kDataLoss, "incorrect header check"));
+}
+
+TEST(GZip, FailsOnTruncatedStream) {
+  const std::string compressed = GZipCompress("hello world");
+  for (size_t size = 0; size < compressed.size(); size++) {
+    SCOPED_TRACE(absl::StrCat("Compressed data truncated to ", size, " bytes"));
+    EXPECT_THAT(GZipDecompress(compressed.substr(0, size)).status(),
+                StatusIs(absl::StatusCode::kDataLoss, "Truncated gzip stream"));
+  }
+}
+
+TEST(GZip, ReportsCorruptedChecksum) {
+  std::string compressed = GZipCompress("hello world");
+  // A gzip member ends with the CRC-32 and the size of the uncompressed data,
+  // stored on 4 bytes each.
+  const size_t crc_offset = compressed.size() - 8;
+  compressed[crc_offset] = static_cast<char>(compressed[crc_offset] ^ 0xFF);
+  EXPECT_THAT(GZipDecompress(compressed).status(),
+              StatusIs(absl::StatusCode::kDataLoss, "incorrect data check"));
+}
+
+TEST(GZip, ReadExactlyFailsOnPartialRead) {
+  const std::string compressed = GZipCompress("abc");
+  StringViewInputByteStream compressed_stream(compressed);
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream).value();
+  char buffer[5];
+  EXPECT_THAT(
+      stream->ReadExactly(buffer, 5).status(),
+      StatusIs(absl::StatusCode::kDataLoss, "Read 3 of the 5 requested bytes"));
+}
+
+TEST(GZip, ReadExactlyReturnsFalseAtEndOfStream) {
+  const std::string compressed = GZipCompress("abc");
+  StringViewInputByteStream compressed_stream(compressed);
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream).value();
+  char buffer[3];
+
+  ASSERT_OK_AND_ASSIGN(bool has_content, stream->ReadExactly(buffer, 3));
+  EXPECT_TRUE(has_content);
+  ASSERT_OK_AND_ASSIGN(has_content, stream->ReadExactly(buffer, 1));
+  EXPECT_FALSE(has_content);
+}
+
+TEST(GZip, RejectsNegativeSizes) {
+  const std::string compressed = GZipCompress("abc");
+  StringViewInputByteStream compressed_stream(compressed);
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream).value();
+  // Larger than the decompressed data, so that the test remains well defined
+  // even if the negative size is ignored.
+  char buffer[16];
+  EXPECT_THAT(stream->ReadUpTo(buffer, -1).status(),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(stream->ReadExactly(buffer, -1).status(),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(GZip, RejectsNegativeCountFromUnderlyingStream) {
+  NegativeCountInputByteStream compressed_stream;
+  std::unique_ptr<GZipInputByteStream> stream =
+      GZipInputByteStream::Create(&compressed_stream).value();
+  char buffer[1];
+  EXPECT_THAT(
+      stream->ReadUpTo(buffer, 1).status(),
+      StatusIs(absl::StatusCode::kInternal, "negative number of bytes"));
 }
 
 TEST(RawInflate, Base) {

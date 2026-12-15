@@ -32,6 +32,10 @@
 
 namespace yggdrasil_decision_forests::utils {
 
+// Decompresses a gzip stream (RFC 1952). A stream made of several gzip members
+// is decompressed as the concatenation of the members. Reading fails with a
+// DATA_LOSS error if the compressed data is truncated, corrupted, or followed
+// by data that is not a gzip member.
 class GZipInputByteStream : public utils::InputByteStream {
  public:
   static absl::StatusOr<std::unique_ptr<GZipInputByteStream>> Create(
@@ -63,6 +67,10 @@ class GZipInputByteStream : public utils::InputByteStream {
   z_stream deflate_stream_;
   // Was "deflate_stream_" allocated?
   bool deflate_stream_is_allocated_ = false;
+  // Did "inflate" reach the end of a gzip member, with no compressed data fed
+  // to "inflate" since? If the underlying stream ends while this is false, the
+  // compressed data is truncated.
+  bool end_of_member_ = false;
 };
 
 class GZipOutputByteStream : public utils::OutputByteStream {

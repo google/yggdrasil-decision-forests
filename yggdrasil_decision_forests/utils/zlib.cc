@@ -39,6 +39,29 @@
 
 namespace yggdrasil_decision_forests::utils {
 
+namespace {
+
+// Converts an error returned by zlib's "inflate" on "stream" into a status.
+absl::Status InflateErrorToStatus(const int zlib_error,
+                                  const z_stream& stream) {
+  const std::string details =
+      absl::StrCat(stream.msg != nullptr ? stream.msg : zError(zlib_error),
+                   " (zlib error ", zlib_error, ")");
+  switch (zlib_error) {
+    case Z_DATA_ERROR:
+      return absl::DataLossError(
+          absl::StrCat("Corrupted gzip stream: ", details));
+    case Z_MEM_ERROR:
+      return absl::ResourceExhaustedError(absl::StrCat(
+          "Not enough memory to decompress the gzip stream: ", details));
+    default:
+      return absl::InternalError(
+          absl::StrCat("Cannot decompress the gzip stream: ", details));
+  }
+}
+
+}  // namespace
+
 absl::StatusOr<std::unique_ptr<GZipInputByteStream>>
 GZipInputByteStream::Create(utils::InputByteStream* stream,
                             size_t buffer_size) {
@@ -60,6 +83,10 @@ GZipInputByteStream::GZipInputByteStream(utils::InputByteStream* stream,
 }
 
 absl::StatusOr<int> GZipInputByteStream::ReadUpTo(char* buffer, int max_read) {
+  if (max_read < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Cannot read a negative number of bytes: ", max_read));
+  }
   while (true) {    // Compressed data reading block.
     while (true) {  // Decompression block.
       // 1. Is there decompressed data available?
@@ -78,13 +105,24 @@ absl::StatusOr<int> GZipInputByteStream::ReadUpTo(char* buffer, int max_read) {
         break;
       }
 
+      if (end_of_member_) {
+        // The remaining compressed data is another gzip member (RFC 1952).
+        // Data that is not a gzip member fails the header check of "inflate".
+        if (inflateReset(&deflate_stream_) != Z_OK) {
+          return absl::InternalError("Cannot reset the gzip stream");
+        }
+        end_of_member_ = false;
+      }
+
       // 2. Continue the decompression of the data in the input buffer.
       deflate_stream_.avail_out = buffer_size_;
       deflate_stream_.next_out = output_buffer_.data();
       const auto zlib_error = inflate(&deflate_stream_, Z_NO_FLUSH);
-      if (zlib_error != Z_OK && zlib_error != Z_STREAM_END) {
-        inflateEnd(&deflate_stream_);
-        return absl::InternalError(absl::StrCat("Internal error", zlib_error));
+      if (zlib_error == Z_STREAM_END) {
+        end_of_member_ = true;
+      } else if (zlib_error != Z_OK) {
+        // The zlib state is released by "Close" or the destructor.
+        return InflateErrorToStatus(zlib_error, deflate_stream_);
       }
 
       const int produced_bytes = buffer_size_ - deflate_stream_.avail_out;
@@ -92,15 +130,23 @@ absl::StatusOr<int> GZipInputByteStream::ReadUpTo(char* buffer, int max_read) {
       output_buffer_end_ = produced_bytes;
     }
 
-    // 3. Read non-compressed data from the underlying stream to the input
-    // buffer.
+    // 3. Read compressed data from the underlying stream to the input buffer.
     ASSIGN_OR_RETURN(
         int compressed_available,
         stream_->ReadUpTo(reinterpret_cast<char*>(input_buffer_.data()),
                           buffer_size_));
 
+    if (compressed_available < 0) {
+      return absl::InternalError(absl::StrCat(
+          "The underlying stream returned a negative number of bytes: ",
+          compressed_available));
+    }
     if (compressed_available == 0) {
       // No more data. End of stream.
+      if (!end_of_member_) {
+        return absl::DataLossError(
+            "Truncated gzip stream: Unexpected end of the compressed data");
+      }
       return 0;
     }
     deflate_stream_.next_in = input_buffer_.data();
@@ -112,13 +158,24 @@ absl::StatusOr<int> GZipInputByteStream::ReadUpTo(char* buffer, int max_read) {
 
 absl::StatusOr<bool> GZipInputByteStream::ReadExactly(char* buffer,
                                                       int num_read) {
-  while (num_read > 0) {
-    ASSIGN_OR_RETURN(int n, ReadUpTo(buffer, num_read));
+  if (num_read < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Cannot read a negative number of bytes: ", num_read));
+  }
+  int read_bytes = 0;
+  while (read_bytes < num_read) {
+    ASSIGN_OR_RETURN(const int n,
+                     ReadUpTo(buffer + read_bytes, num_read - read_bytes));
     if (n == 0) {
-      return false;
+      if (read_bytes == 0) {
+        // The stream was already over.
+        return false;
+      }
+      return absl::DataLossError(
+          absl::StrCat("Unexpected end of the gzip stream: Read ", read_bytes,
+                       " of the ", num_read, " requested bytes"));
     }
-    num_read -= n;
-    buffer += n;
+    read_bytes += n;
   }
   return true;
 }
