@@ -136,6 +136,29 @@ class DistributedGradientBoostedTreesLearnerTest(absltest.TestCase):
     workers.stop()
     self.assertAlmostEqual(model.evaluate(str(test_ds)).accuracy, 0.850, 1)
 
+  def test_adult_random_categorical_splits(self):
+    tmp_dir = pathlib.Path(self.create_tempdir().full_path)
+    dataset_directory = test_utils.ydf_test_data_pathlib() / "dataset"
+    splitted_train_ds = split_dataset(
+        dataset_directory / "adult_train.csv", tmp_dir, 10
+    )
+    test_ds = dataset_directory / "adult_test.csv"
+
+    workers = create_in_process_workers(4)
+    model = specialized_learners.DistributedGradientBoostedTreesLearner(
+        label="income",
+        working_dir=os.path.join(tmp_dir, "work_dir"),
+        resume_training=True,
+        num_trees=10,
+        categorical_algorithm="RANDOM",
+        categorical_random_num_trial_exponent=1.5,
+        categorical_random_max_num_trials=100,
+        workers=workers.ips,
+    ).train(",".join(map(str, splitted_train_ds)))
+
+    workers.stop()
+    self.assertGreater(model.evaluate(str(test_ds)).accuracy, 0.82)
+
   def test_adult_subset_of_features(self):
     # Prepare datasets
     tmp_dir = pathlib.Path(self.create_tempdir().full_path)

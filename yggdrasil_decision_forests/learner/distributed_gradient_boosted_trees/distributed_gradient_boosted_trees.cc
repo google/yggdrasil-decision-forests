@@ -170,6 +170,9 @@ DistributedGradientBoostedTreesLearner::GetGenericHyperParameterSpecification()
            decision_tree::kHParamMinExamples,
            decision_tree::kHParamNumCandidateAttributes,
            decision_tree::kHParamNumCandidateAttributesRatio,
+           decision_tree::kHParamCategoricalAlgorithm,
+           decision_tree::kHParamRandomCategoricalNumTrialExponent,
+           decision_tree::kHParamRandomCategoricalMaxNumTrials,
        }) {
     const auto src_field = gbt_params.fields().find(supported_field);
     if (src_field == gbt_params.fields().end()) {
@@ -178,6 +181,22 @@ DistributedGradientBoostedTreesLearner::GetGenericHyperParameterSpecification()
     }
     hparam_def.mutable_fields()->operator[](supported_field) =
         src_field->second;
+  }
+
+  // ONE_HOT categorical splits are not supported for regression weak learners.
+  {
+    auto& categorical_param =
+        *hparam_def.mutable_fields()
+             ->at(decision_tree::kHParamCategoricalAlgorithm)
+             .mutable_categorical();
+    std::vector<std::string> filtered_values;
+    for (const auto& value : categorical_param.possible_values()) {
+      if (value != decision_tree::kCategoricalAlgorithmOneHot) {
+        filtered_values.push_back(value);
+      }
+    }
+    *categorical_param.mutable_possible_values() = {filtered_values.begin(),
+                                                    filtered_values.end()};
   }
 
   const auto& dgbt_config =

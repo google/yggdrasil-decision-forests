@@ -522,13 +522,14 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
   if (dt_config_.categorical().algorithm_case() !=
           decision_tree::proto::Categorical::kCart &&
       dt_config_.categorical().algorithm_case() !=
+          decision_tree::proto::Categorical::kRandom &&
+      dt_config_.categorical().algorithm_case() !=
           decision_tree::proto::Categorical::ALGORITHM_NOT_SET) {
     return absl::InvalidArgumentError(
-        "Only the CART categorical splitter is implemented for distributed "
-        "training. Set categorical.algorithm_case=CART or disable distributed "
-        "training.");
+        "Only CART and RANDOM categorical splitters are implemented for "
+        "distributed training. Set categorical.algorithm to CART or RANDOM, or "
+        "disable distributed training.");
   }
-  // TODO: Implement the random splitter.
 
   switch (config_.task()) {
     case model::proto::CLASSIFICATION: {
@@ -544,7 +545,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
                           CreateClassificationAccumulatorInitializer));
       return TemplatedFindBestSplitsWithClassificationAndCategoricalFeature<>(
           common, feature, is_target_node, filler, initializers,
-          dt_config_.min_examples());
+          dt_config_.min_examples(), dt_config_.categorical());
     }
 
     case model::proto::REGRESSION: {
@@ -559,7 +560,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
                               CreateRegressionAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndCategoricalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              dt_config_.min_examples(), dt_config_.categorical());
         }
 
         case LabelAccessorType::kNumericalWithHessian: {
@@ -574,7 +575,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
                       CreateRegressionWithHessianAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndCategoricalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              dt_config_.min_examples(), dt_config_.categorical());
         }
 
         default:

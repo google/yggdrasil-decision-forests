@@ -3827,6 +3827,21 @@ TEST(Hessian, NormalizeScoreMinimumScoreAndZeroWeights) {
   }
 }
 
+TEST(DecisionTreeUtils, NumTrialsForRandomCategoricalSplit) {
+  proto::Categorical::Random config;
+  config.set_num_trial_exponent(0.0f);
+  config.set_max_num_trials(5000);
+  // Default num_trial_offset is 32 -> 32 + 2^0 = 33.
+  EXPECT_EQ(NumTrialsForRandomCategoricalSplit(config)(2), 33);
+
+  config.set_num_trial_offset(10.0f);
+  config.set_num_trial_exponent(2.0f);
+  EXPECT_EQ(NumTrialsForRandomCategoricalSplit(config)(4), 26);
+
+  config.set_max_num_trials(20);
+  EXPECT_EQ(NumTrialsForRandomCategoricalSplit(config)(4), 20);
+}
+
 }  // namespace
 }  // namespace decision_tree
 }  // namespace model

@@ -181,6 +181,7 @@ cc_library_ydf(
     srcs = ["utils.cc"],
     hdrs = ["utils.h"],
     deps = [
+        ":decision_tree_cc_proto",
         "//yggdrasil_decision_forests/model/decision_tree:decision_tree_cc_proto",
         "//yggdrasil_decision_forests/utils:bitmap",
         "//yggdrasil_decision_forests/utils:concurrency",

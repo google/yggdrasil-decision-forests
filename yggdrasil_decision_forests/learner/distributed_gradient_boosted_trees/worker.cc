@@ -17,9 +17,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +60,7 @@
 #include "yggdrasil_decision_forests/utils/distribute/core.h"
 #include "yggdrasil_decision_forests/utils/filesystem.h"
 #include "yggdrasil_decision_forests/utils/protobuf.h"
+#include "yggdrasil_decision_forests/utils/random.h"
 #include "yggdrasil_decision_forests/utils/status_macros.h"
 #include "yggdrasil_decision_forests/utils/synchronization_primitives.h"
 #include "yggdrasil_decision_forests/utils/uid.h"
@@ -725,6 +728,27 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
       num_unique_active_features_across_weak_models);
   absl::Status worker_status;
 
+  // Seeding of the randomized splitters (e.g. RANDOM categorical splits). The
+  // seeds must be identical on all workers, whatever features each one owns:
+  // - `seed_` is drawn by the manager once per iteration (StartNewIter) from
+  //   its std::mt19937, so it is shared by all workers but also by every layer
+  //   of the iteration. Hence the current layer is mixed in.
+  // - The layer is the depth of the open nodes. Trees that stopped growing are
+  //   shallower, but they have no open nodes and do not consume their seed.
+  // - A single engine is advanced once per weak model, in index order, so the
+  //   i-th weak model gets the same seed on every worker.
+  // - The engine itself cannot be shared with the splitters: features are
+  //   processed in parallel and their assignment to workers changes with load
+  //   balancing. Instead, each feature derives its own engine from
+  //   (random_seed, feature) (see RandomCategoricalFeatureBuckets).
+  uint64_t layer = 0;
+  for (const auto& weak_model : weak_models_) {
+    const int depth = weak_model.tree_builder->tree().MaximumDepth();
+    layer = std::max<uint64_t>(layer, depth);
+  }
+  std::seed_seq seed_seq{seed_, layer};
+  utils::RandomEngine weak_model_seeds(seed_seq);
+
   // Find the best splits.
   for (int weak_model_idx = 0; weak_model_idx < weak_models_.size();
        weak_model_idx++) {
@@ -736,7 +760,9 @@ absl::Status DistributedGradientBoostedTreesWorker::FindSplits(
          weak_model.example_to_node, welcome_.dataspec(),
          *weak_model.label_accessor.get(), weak_model.label_stats_per_node,
          weak_model.has_multiple_node_idxs, dataset_.get(),
-         &splits_per_weak_models[weak_model_idx]},
+         &splits_per_weak_models[weak_model_idx],
+         /*attribute_priority_per_node=*/nullptr,
+         /*random_seed=*/weak_model_seeds()},
         unique_active_features_per_weak_models[weak_model_idx],
         thread_pool_.get(), &mutex_splits_per_weak_models, &done_find_splits,
         &worker_status));

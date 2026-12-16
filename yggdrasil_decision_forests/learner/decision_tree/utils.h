@@ -19,10 +19,12 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
 
+#include "yggdrasil_decision_forests/learner/decision_tree/decision_tree.pb.h"
 #include "yggdrasil_decision_forests/model/decision_tree/decision_tree.pb.h"
 #include "yggdrasil_decision_forests/utils/concurrency.h"
 
@@ -93,6 +95,15 @@ T1 l1_threshold(const T1 value, const T2 l1) {
     return -length;
   }
 }
+
+// Number of trials to run when learning a categorical split with randomly
+// generated masks.
+//
+// Returns a function mapping `active_dictionary_size` (the number of unique
+// categorical values present at least once in the node's training examples) to
+// the number of random masks to evaluate.
+std::function<int(int active_dictionary_size)>
+NumTrialsForRandomCategoricalSplit(const proto::Categorical::Random& config);
 
 // Constraints applied to a node during training.
 struct NodeConstraints {
