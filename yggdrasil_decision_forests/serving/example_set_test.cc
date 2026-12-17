@@ -545,6 +545,79 @@ TEST_P(ExampleSetTest, HasFeature) {
   EXPECT_TRUE(ToyModel::ExampleSet::HasInputFeature("k", model));
 }
 
+TEST(ExampleSetTest, FindFeatureDefByNameOrNull) {
+  ToyModel model(/*enable_na_conditions=*/false);
+  const FeaturesDefinition& features = model.features();
+
+  // Active normal features (fixed-length, categorical-set, vector sequence).
+  const std::vector<std::string> active_names = {"a", "b", "c", "d",
+                                                 "e", "f", "j", "k"};
+  for (const std::string& name : active_names) {
+    const FeatureDef* def = features.FindFeatureDefByNameOrNull(name);
+    ASSERT_NE(def, nullptr) << name;
+    EXPECT_EQ(def->name, name);
+    ASSERT_OK_AND_ASSIGN(const FeatureDef* expected,
+                         features.FindFeatureDefByName(name));
+    EXPECT_EQ(def, expected);
+    EXPECT_EQ(features.FindUnstackedFeatureDefByNameOrNull(name), nullptr);
+  }
+
+  // Active unstacked original names vs child unit names (including g_0, which
+  // is registered even though column 7 was skipped in ToyModel::Initialize).
+  const UnstackedFeature* g_def =
+      features.FindUnstackedFeatureDefByNameOrNull("g");
+  ASSERT_NE(g_def, nullptr);
+  EXPECT_EQ(g_def->begin_spec_idx, 7);
+  EXPECT_EQ(g_def->size, 3);
+  ASSERT_OK_AND_ASSIGN(const UnstackedFeature* expected_g,
+                       features.FindUnstackedFeatureDefByName("g"));
+  EXPECT_EQ(g_def, expected_g);
+  EXPECT_EQ(features.FindFeatureDefByNameOrNull("g"), nullptr);
+  EXPECT_THAT(features.FindFeatureDefByName("g").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "Unknown input feature \"g\""));
+
+  const FeatureDef* g0_def = features.FindFeatureDefByNameOrNull("g_0");
+  ASSERT_NE(g0_def, nullptr);
+  EXPECT_EQ(g0_def->spec_idx, 7);
+  ASSERT_OK_AND_ASSIGN(const FeatureDef* expected_g0,
+                       features.FindFeatureDefByName("g_0"));
+  EXPECT_EQ(g0_def, expected_g0);
+  EXPECT_EQ(features.FindUnstackedFeatureDefByNameOrNull("g_0"), nullptr);
+  EXPECT_THAT(features.FindUnstackedFeatureDefByName("g_0").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "Unknown unstacked feature g_0"));
+
+  // Unused columns present in dataspec (normal and unstacked).
+  EXPECT_EQ(features.FindFeatureDefByNameOrNull("UNUSED"), nullptr);
+  EXPECT_EQ(features.FindUnstackedFeatureDefByNameOrNull("UNUSED"), nullptr);
+  EXPECT_THAT(features.FindFeatureDefByName("UNUSED").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "but it is not used by the model"));
+
+  EXPECT_EQ(features.FindUnstackedFeatureDefByNameOrNull("h"), nullptr);
+  EXPECT_THAT(features.FindUnstackedFeatureDefByName("h").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "Unknown unstacked feature h"));
+  EXPECT_EQ(features.FindFeatureDefByNameOrNull("h_0"), nullptr);
+  EXPECT_THAT(features.FindFeatureDefByName("h_0").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "but it is not used by the model"));
+
+  // Unknown feature name not in dataspec.
+  EXPECT_EQ(features.FindFeatureDefByNameOrNull("non_existing"), nullptr);
+  EXPECT_EQ(features.FindUnstackedFeatureDefByNameOrNull("non_existing"),
+            nullptr);
+  EXPECT_THAT(features.FindFeatureDefByName("non_existing").status(),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       "Unknown input feature \"non_existing\""));
+
+  // Uninitialized FeaturesDefinition returns nullptr for both helpers.
+  const FeaturesDefinition empty_features;
+  EXPECT_EQ(empty_features.FindFeatureDefByNameOrNull("a"), nullptr);
+  EXPECT_EQ(empty_features.FindUnstackedFeatureDefByNameOrNull("g"), nullptr);
+}
+
 TEST_P(ExampleSetTest, GetValueMissing) {
   const bool enable_na_conditions = GetParam();
   ToyModel model(enable_na_conditions);

@@ -244,15 +244,30 @@ class FeaturesDefinitionNumericalOrCategoricalFlat {
     int index;
   };
 
+  // Gets the feature def of a feature from its name, or nullptr if not found
+  // or not used by the model as input. Takes `const std::string&` to avoid
+  // temporary allocations on C++17 `std::unordered_map::find`.
+  const FeatureDef* FindFeatureDefByNameOrNull(const std::string& name) const {
+    if (feature_def_cache_.empty()) {
+      return nullptr;
+    }
+    const auto cached_feature_it = feature_def_cache_.find(name);
+    if (cached_feature_it == feature_def_cache_.end()) {
+      return nullptr;
+    }
+    return cached_feature_it->second;
+  }
+
   // Gets the feature def of a feature from its name.
   // Returns an invalid status if the feature was not found or if the feature
   // is not used by the model as input.
   absl::StatusOr<const FeatureDef*> FindFeatureDefByName(
       const absl::string_view name) const {
-    auto cached_feature_it = feature_def_cache_.find(std::string(name));
-    if (cached_feature_it != feature_def_cache_.end()) {
+    const FeatureDef* cached_feature =
+        FindFeatureDefByNameOrNull(std::string(name));
+    if (cached_feature != nullptr) {
       // The feature was found.
-      return cached_feature_it->second;
+      return cached_feature;
     }
 
     // Test if the feature is in the dataspec i.e. the feature was provided
@@ -283,15 +298,31 @@ class FeaturesDefinitionNumericalOrCategoricalFlat {
         "Unknown input feature \"$0\".$1", name, error_snippet));
   }
 
+  // Gets the unstacked feature definition from its name, or nullptr if not
+  // found. Takes `const std::string&` to avoid temporary allocations on C++17
+  // `std::unordered_map::find`.
+  const UnstackedFeature* FindUnstackedFeatureDefByNameOrNull(
+      const std::string& name) const {
+    if (indexed_unstacked_features_.empty()) {
+      return nullptr;
+    }
+    const auto it_index = indexed_unstacked_features_.find(name);
+    if (it_index == indexed_unstacked_features_.end()) {
+      return nullptr;
+    }
+    return &unstacked_features_[it_index->second];
+  }
+
   // Gets the unstacked feature definition from its name.
   absl::StatusOr<const UnstackedFeature*> FindUnstackedFeatureDefByName(
       const absl::string_view name) const {
-    auto it_index = indexed_unstacked_features_.find(std::string(name));
-    if (it_index == indexed_unstacked_features_.end()) {
+    const UnstackedFeature* unstacked_feature =
+        FindUnstackedFeatureDefByNameOrNull(std::string(name));
+    if (unstacked_feature == nullptr) {
       return absl::InvalidArgumentError(
           absl::Substitute("Unknown unstacked feature $0", name));
     }
-    return &unstacked_features_[it_index->second];
+    return unstacked_feature;
   }
 
   // Get the identifier of a numerical feature.
