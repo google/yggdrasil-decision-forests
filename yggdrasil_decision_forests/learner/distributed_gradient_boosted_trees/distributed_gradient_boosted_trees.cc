@@ -262,7 +262,8 @@ DistributedGradientBoostedTreesLearner::TrainWithStatusImpl(
       proto::distributed_gradient_boosted_trees_config);
   RETURN_IF_ERROR(internal::SetDefaultHyperParameters(config, config_link,
                                                       data_spec, &spe_config));
-  RETURN_IF_ERROR(internal::CheckConfiguration(deployment_, data_spec));
+  RETURN_IF_ERROR(
+      internal::CheckConfiguration(deployment_, data_spec, spe_config, config));
 
   // Working directory.
   auto work_directory = deployment().cache_path();
@@ -347,7 +348,9 @@ absl::Status SetDefaultHyperParameters(
 
 absl::Status CheckConfiguration(
     const model::proto::DeploymentConfig& deployment,
-    const dataset::proto::DataSpecification& data_spec) {
+    const dataset::proto::DataSpecification& data_spec,
+    const proto::DistributedGradientBoostedTreesTrainingConfig& spe_config,
+    const model::proto::TrainingConfig& config) {
   if (deployment.cache_path().empty()) {
     return absl::InvalidArgumentError(
         "deployment.cache_path is empty. Please provide a cache directory with "
@@ -357,6 +360,19 @@ absl::Status CheckConfiguration(
     return absl::InvalidArgumentError(
         "deployment.distribute.working_directory should be empty. Use "
         "deployment.cache_path to specify the cache directory.");
+  }
+  if (config.task() == model::proto::Task::RANKING &&
+      spe_config.gbt().loss() ==
+          gradient_boosted_trees::proto::Loss::SQUARED_ERROR) {
+    return absl::InvalidArgumentError(
+        "SQUARED_ERROR loss is not supported for RANKING in "
+        "DistributedGradientBoostedTreesLearner.");
+  }
+  if (spe_config.gbt().use_hessian_gain()) {
+    return absl::InvalidArgumentError(
+        "use_hessian_gain=true is not yet implemented for "
+        "DistributedGradientBoostedTreesLearner. Set use_hessian_gain=false or "
+        "use the non-distributed GRADIENT_BOOSTED_TREES learner.");
   }
   // Catch columns of type DISCRETIZED_NUMERICAL.
   std::vector<std::string> discretized_numerical_columns;
@@ -772,13 +788,15 @@ absl::Status RunIteration(
   }
 
   // Each layer increases the depth of the trees by one. The trees cannot be
-  // deeper than "kMaxTreeDepth".
+  // deeper than "kMaxTreeDepth". max_depth=-1 means unlimited depth (capped at
+  // kMaxTreeDepth).
+  const int max_depth = spe_config.gbt().decision_tree().max_depth();
   const int requested_num_layers =
-      spe_config.gbt().decision_tree().max_depth() - 1;
-  if (requested_num_layers > decision_tree::kMaxTreeDepth) {
+      (max_depth < 0) ? decision_tree::kMaxTreeDepth
+                      : std::max(0, max_depth - 1);
+  if (max_depth >= 0 && requested_num_layers > decision_tree::kMaxTreeDepth) {
     LOG_FIRST_N(WARNING, 1)
-        << "[This message is only shown once] max_depth="
-        << spe_config.gbt().decision_tree().max_depth()
+        << "[This message is only shown once] max_depth=" << max_depth
         << " exceeds the maximum supported tree depth ("
         << decision_tree::kMaxTreeDepth
         << "). The trees will not be grown further than this depth.";

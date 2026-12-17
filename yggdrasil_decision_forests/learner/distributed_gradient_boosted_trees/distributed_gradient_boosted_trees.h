@@ -268,7 +268,9 @@ absl::Status SetDefaultHyperParameters(
 
 absl::Status CheckConfiguration(
     const model::proto::DeploymentConfig& deployment,
-    const dataset::proto::DataSpecification& data_spec);
+    const dataset::proto::DataSpecification& data_spec,
+    const proto::DistributedGradientBoostedTreesTrainingConfig& spe_config,
+    const model::proto::TrainingConfig& config = {});
 
 // Create the dataset cache (i.e. indexed dataset values) from a generic dataset
 // path.

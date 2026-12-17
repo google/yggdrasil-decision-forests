@@ -519,6 +519,35 @@ TEST(DistributedGradientBoostedTreesTest,
       hparam_spec.fields().contains("categorical_random_max_num_trials"));
 }
 
+TEST_F(DatasetAdult, UnlimitedMaxDepth) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->mutable_gbt()->mutable_decision_tree()->set_max_depth(-1);
+  spe_config->mutable_gbt()->mutable_decision_tree()->set_min_examples(200);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  ASSERT_EQ(gbt_model->NumTrees(), 10);
+  // max_depth=-1 must actually grow trees beyond a single root node.
+  EXPECT_GT(gbt_model->decision_trees()[0]->NumNodes(), 3);
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+
+  // max_depth=1 must produce root-only trees (0 split layers).
+  spe_config->mutable_gbt()->set_num_trees(2);
+  spe_config->mutable_gbt()->mutable_decision_tree()->set_max_depth(1);
+  TrainAndEvaluateModel();
+  auto* gbt_model_depth_1 =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model_depth_1, nullptr);
+  ASSERT_EQ(gbt_model_depth_1->NumTrees(), 2);
+  EXPECT_EQ(gbt_model_depth_1->decision_trees()[0]->NumNodes(), 1);
+}
+
 class DatasetIris : public utils::TrainAndTestTester {
   void SetUp() override {
     train_config_ = PARSE_TEST_PROTO(R"pb(
@@ -960,7 +989,53 @@ TEST(CheckConfiguration, SuccessIfNoDiscretization) {
   model::proto::DeploymentConfig deployment_config;
   deployment_config.set_cache_path(
       file::JoinPath(test::TmpDirectory(), "working_directory"));
-  EXPECT_OK(internal::CheckConfiguration(deployment_config, data_spec));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
+  EXPECT_OK(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config));
+}
+
+TEST(CheckConfiguration, FailsIfUseHessianGain) {
+  dataset::proto::DataSpecification data_spec = PARSE_TEST_PROTO(R"pb(
+    columns { type: NUMERICAL name: "num" }
+  )pb");
+  model::proto::DeploymentConfig deployment_config;
+  deployment_config.set_cache_path(
+      file::JoinPath(test::TmpDirectory(), "working_directory"));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
+  spe_config.mutable_gbt()->set_use_hessian_gain(true);
+  EXPECT_THAT(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("use_hessian_gain")));
+}
+
+TEST(CheckConfiguration, FailsIfRankingWithSquaredError) {
+  dataset::proto::DataSpecification data_spec = PARSE_TEST_PROTO(R"pb(
+    columns { type: NUMERICAL name: "num" }
+  )pb");
+  model::proto::DeploymentConfig deployment_config;
+  deployment_config.set_cache_path(
+      file::JoinPath(test::TmpDirectory(), "working_directory"));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
+  spe_config.mutable_gbt()->set_loss(
+      gradient_boosted_trees::proto::Loss::SQUARED_ERROR);
+
+  model::proto::TrainingConfig ranking_config;
+  ranking_config.set_task(model::proto::Task::RANKING);
+  EXPECT_THAT(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config,
+                                   ranking_config),
+      StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("SQUARED_ERROR")));
+
+  model::proto::TrainingConfig regression_config;
+  regression_config.set_task(model::proto::Task::REGRESSION);
+  EXPECT_OK(internal::CheckConfiguration(deployment_config, data_spec,
+                                         spe_config, regression_config));
+
+  spe_config.mutable_gbt()->set_loss(
+      gradient_boosted_trees::proto::Loss::LAMBDA_MART_NDCG5);
+  EXPECT_OK(internal::CheckConfiguration(deployment_config, data_spec,
+                                         spe_config, ranking_config));
 }
 
 TEST(CheckConfiguration, FailsIfDiscretization) {
@@ -974,8 +1049,9 @@ TEST(CheckConfiguration, FailsIfDiscretization) {
   model::proto::DeploymentConfig deployment_config;
   deployment_config.set_cache_path(
       file::JoinPath(test::TmpDirectory(), "working_directory"));
+  proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
   const auto check_configuration_result =
-      internal::CheckConfiguration(deployment_config, data_spec);
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config);
   EXPECT_THAT(check_configuration_result,
               StatusIs(absl::StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("discnum1"), HasSubstr("discnum2"),
