@@ -776,7 +776,7 @@ Use `model.describe()` for more details.
     )
     gbt_adult_base_with_na = model_lib.load_model(gbt_adult_base_with_na_path)
     self_evaluation = gbt_adult_base_with_na.self_evaluation()
-    self.assertAlmostEqual(self_evaluation.accuracy, 0.8498403)
+    self.assertAlmostEqual(self_evaluation.accuracy, 0.8402556)
 
   def test_self_evaluation_rf(self):
     self_evaluation = self.adult_binary_class_rf.self_evaluation()

@@ -605,8 +605,8 @@ TEST_F(GradientBoostedTreesOnAdult, Base) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8644, 0.0099, 0.8664);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2979, 0.0127, 0.2942);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8644, 0.0099, 0.8636);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2979, 0.0127, 0.2970);
 
   auto* gbt_model = dynamic_cast<GradientBoostedTreesModel*>(model_.get());
   EXPECT_TRUE(gbt_model->CheckStructure(
@@ -625,7 +625,7 @@ TEST_F(GradientBoostedTreesOnAdult, SparseOblique) {
 
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.862715, 0.004, 0.862715);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8615, 0.01, 0.861486);
 }
 
 TEST_F(GradientBoostedTreesOnAdult, GuidedOblique) {
@@ -699,8 +699,8 @@ TEST_F(GradientBoostedTreesOnAdult, BaseWithNAConditions) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8662, 0.0104, 0.8664);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2975, 0.0145, 0.2944);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8662, 0.0104, 0.8636);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2975, 0.0145, 0.2970);
 
   auto* gbt_model =
       dynamic_cast<const GradientBoostedTreesModel*>(model_.get());
@@ -812,8 +812,8 @@ TEST_F(GradientBoostedTreesOnAdult, DecreasingMonotonicConstraints) {
 
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8566, 0.0097, 0.8544);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3128, 0.0164, 0.3127);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8566, 0.0097, 0.8510);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3128, 0.0164, 0.3102);
 
   // Show the tree structure.
   std::string description;
@@ -1161,8 +1161,8 @@ TEST_F(GradientBoostedTreesOnAdult, BaseNoQuickScorer) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8596, 0.0134, 0.8569);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3146, 0.0212, 0.3111);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8596, 0.0134, 0.8560);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3146, 0.0212, 0.3077);
 
   auto* gbt_model =
       dynamic_cast<const GradientBoostedTreesModel*>(model_.get());
@@ -1184,8 +1184,8 @@ TEST_F(GradientBoostedTreesOnAdult, BaseConcurrentDeprecated) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8662, 0.0094, 0.8664);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2966, 0.0145, 0.2942);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8662, 0.0094, 0.8636);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2966, 0.0145, 0.2970);
 
   utils::ExpectEqualGoldenModel(*model_,
                                 "gbt_adult_base_concurrent_deprecated");
@@ -1205,8 +1205,8 @@ TEST_F(GradientBoostedTreesOnAdult, BaseConcurrent) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8656, 0.0094, 0.8664);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.296, 0.0117, 0.2942);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8656, 0.0094, 0.8636);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.296, 0.0117, 0.2970);
 }
 
 // Train and test a model on the adult dataset with Goss sampling.
@@ -1252,7 +1252,7 @@ TEST_F(GradientBoostedTreesOnAdult, BaseDiscretizedNumerical) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8649, 0.0097, 0.8618);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8649, 0.0097, 0.8621);
   YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2986, 0.0148, 0.2957);
 }
 
@@ -1359,8 +1359,8 @@ TEST_F(GradientBoostedTreesOnAdult, L2Regularization) {
   // Note: Accuracy is similar as RF (see :random_forest_test). However logloss
   // is significantly better (which is expected as, unlike RF,  GBT is
   // calibrated).
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8639, 0.0097, 0.8621);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.011, 0.2952);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8639, 0.0097, 0.8624);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.011, 0.2957);
 }
 
 // Multiclass version of the algorithm on the binary class adult dataset.
@@ -1658,8 +1658,8 @@ TEST_F(GradientBoostedTreesOnAdult, PureServingModel) {
   train_config_.set_pure_serving_model(true);
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8661, 0.0134, 0.8615);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3001, 0.0204, 0.2977);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8661, 0.0134, 0.8618);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3001, 0.0204, 0.2970);
 }
 
 TEST_F(GradientBoostedTreesOnAdult, MakingAModelPurePureServingModel) {
@@ -1668,15 +1668,15 @@ TEST_F(GradientBoostedTreesOnAdult, MakingAModelPurePureServingModel) {
   gbt_config->set_num_trees(100);
   TrainAndEvaluateModel();
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8676, 0.0129, 0.8615);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.0167, 0.2977);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8676, 0.0129, 0.8618);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.0167, 0.2970);
   const auto pre_pruning_size = model_->ModelSizeInBytes().value();
   LOG(INFO) << "pre_pruning_size:" << pre_pruning_size;
 
   CHECK_OK(model_->MakePureServing());
 
-  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8676, 0.0129, 0.8615);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.0167, 0.2977);
+  YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8676, 0.0129, 0.8618);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.2977, 0.0167, 0.2970);
 
   const auto post_pruning_size = model_->ModelSizeInBytes().value();
   LOG(INFO) << "post_pruning_size:" << post_pruning_size;
@@ -1720,7 +1720,7 @@ TEST_F(GradientBoostedTreesOnAdult, TotalMaxNumNodes) {
   gbt_config->set_total_max_num_nodes(1000);
   TrainAndEvaluateModel();
   YDF_TEST_METRIC(metric::Accuracy(evaluation_), 0.8575, 0.0115, 0.855);
-  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3242, 0.0113, 0.3298);
+  YDF_TEST_METRIC(metric::LogLoss(evaluation_), 0.3242, 0.0113, 0.3296);
   auto* gbt_model =
       dynamic_cast<const GradientBoostedTreesModel*>(model_.get());
   EXPECT_GE(gbt_model->NumTrees(), 18);

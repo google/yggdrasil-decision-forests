@@ -179,16 +179,16 @@ class GradientBoostedTreesTest(parameterized.TestCase):
       self.assertIsNotNone(training_evaluation)
 
       if idx == 0:
-        self.assertAlmostEqual(evaluation.loss, 1.0824289)  # pyrefly: ignore[no-matching-overload]
-        self.assertAlmostEqual(training_evaluation.loss, 1.062329, places=6)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(evaluation.loss, 0.5412145)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(training_evaluation.loss, 0.5311645, places=6)  # pyrefly: ignore[no-matching-overload]
       elif idx == 49:
-        self.assertAlmostEqual(evaluation.loss, 0.677054)  # pyrefly: ignore[no-matching-overload]
-        self.assertAlmostEqual(evaluation.accuracy, 0.8434505)  # pyrefly: ignore[no-matching-overload]
-        self.assertAlmostEqual(training_evaluation.loss, 0.57730037)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(evaluation.loss, 0.3384902)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(evaluation.accuracy, 0.8402556)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(training_evaluation.loss, 0.2894006)  # pyrefly: ignore[no-matching-overload]
       elif idx == 99:
-        self.assertAlmostEqual(evaluation.loss, 0.6498283)  # pyrefly: ignore[no-matching-overload]
-        self.assertAlmostEqual(training_evaluation.loss, 0.5057407)  # pyrefly: ignore[no-matching-overload]
-        self.assertAlmostEqual(training_evaluation.accuracy, 0.89436144)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(evaluation.loss, 0.3277071)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(training_evaluation.loss, 0.2544136)  # pyrefly: ignore[no-matching-overload]
+        self.assertAlmostEqual(training_evaluation.accuracy, 0.8909647)  # pyrefly: ignore[no-matching-overload]
 
   def test_training_logs_with_newly_trained_model(self):
     dataset = {
@@ -334,7 +334,7 @@ class GradientBoostedTreesTest(parameterized.TestCase):
   def test_validation_evaluation_with_content(self):
     validation_evaluation = self.gbt_adult_base_with_na.validation_evaluation()
     self.assertIsNotNone(validation_evaluation)
-    self.assertAlmostEqual(validation_evaluation.accuracy, 0.8498403)  # pyrefly: ignore[no-matching-overload]
+    self.assertAlmostEqual(validation_evaluation.accuracy, 0.8402556)  # pyrefly: ignore[no-matching-overload]
 
   def test_variable_importances_stored_in_model(self):
     model_path = os.path.join(

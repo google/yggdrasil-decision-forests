@@ -3973,9 +3973,13 @@ FindSplitLabelClassificationFeatureCategorical(
         bucket_order[bucket_idx] = {ratio_positive_label, bucket_idx};
       }
 
-      // Sort the bucket indices.
+      // Sort the bucket indices. The ties are broken by bucket index (see
+      // "FillExampleBucketSet").
       std::sort(bucket_order.begin(), bucket_order.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; });
+                [](const auto& a, const auto& b) {
+                  return a.first < b.first ||
+                         (a.first == b.first && a.second < b.second);
+                });
 
       // Scan the buckets in order.
       const auto scan_result =

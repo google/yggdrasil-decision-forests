@@ -902,9 +902,14 @@ void FillExampleBucketSet(
   }
 
   if constexpr (require_label_sorting) {
-    std::sort(example_bucket_set->items.begin(),
-              example_bucket_set->items.end(),
-              typename ExampleBucketSet::ExampleBucketType::SortLabel());
+    // The buckets are in increasing feature value (e.g. category) order. A
+    // stable sort breaks the ties between equal labels with this order. The
+    // order of the ties matters: only the prefixes of the sorted buckets are
+    // tested, and with "min_num_obs", which part of a group of tied buckets
+    // can go to one side depends on the order.
+    std::stable_sort(example_bucket_set->items.begin(),
+                     example_bucket_set->items.end(),
+                     typename ExampleBucketSet::ExampleBucketType::SortLabel());
   }
 }
 

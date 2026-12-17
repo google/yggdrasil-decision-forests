@@ -1486,6 +1486,50 @@ TYPED_TEST(FindBestSplitTest, FindBestCategoricalSplitCartNumericalLabels) {
   LOG(INFO) << "Condition:\n" << best_condition.DebugString();
 }
 
+// With "min_num_obs", the order of the categories with the same label mean
+// matters: only the prefixes of the sorted categories are tested. The ties are
+// broken by category index.
+TEST(DecisionTree, FindBestCategoricalSplitCartTiesAreBrokenByCategoryIndex) {
+  // 4 examples with the label -1 (categories 4, 4, 8, 9), and 6 examples with
+  // the label 1 in the categories "positive_categories". The split must keep
+  // 5 examples on each side: it moves exactly one example with the label 1 to
+  // the negative side, which is only a prefix if the first category (by index)
+  // with the label 1 has a single example.
+  const auto find_split = [](const std::vector<int32_t>& positive_categories,
+                             proto::NodeCondition* condition) {
+    std::vector<int32_t> attributes = {4, 4, 8, 9};
+    std::vector<float> labels = {-1.f, -1.f, -1.f, -1.f};
+    for (const int32_t category : positive_categories) {
+      attributes.push_back(category);
+      labels.push_back(1.f);
+    }
+    std::vector<UnsignedExampleIdx> selected_examples(attributes.size());
+    std::iota(selected_examples.begin(), selected_examples.end(), 0);
+    utils::NormalDistributionDouble label_distribution;
+    for (const float label : labels) label_distribution.Add(label);
+    const proto::DecisionTreeTrainingConfig dt_config;
+    SplitterPerThreadCache cache;
+    utils::RandomEngine rnd;
+    return FindSplitLabelRegressionFeatureCategorical</*weighted=*/false>(
+               selected_examples, /*weights=*/{}, attributes, labels,
+               /*num_attribute_classes=*/14, /*na_replacement=*/0,
+               /*min_num_obs=*/5, dt_config, label_distribution, -1, condition,
+               &cache, &rnd)
+        .value();
+  };
+  // The first category with the label 1 has 3 examples: no valid split.
+  proto::NodeCondition condition;
+  EXPECT_EQ(find_split({1, 1, 1, 2, 5, 11}, &condition),
+            SplitSearchResult::kInvalidAttribute);
+  // The first category with the label 1 has 1 example.
+  // Score: var(4 x -1, 6 x 1) - 5/10 var(4 x -1, 1 x 1) = 0.96 - 0.32.
+  condition.Clear();
+  EXPECT_EQ(find_split({1, 2, 2, 2, 5, 11}, &condition),
+            SplitSearchResult::kBetterSplitFound);
+  EXPECT_NEAR(condition.split_score(), 0.64, 1e-5);
+  EXPECT_EQ(condition.num_pos_training_examples_without_weight(), 5);
+}
+
 TEST(DecisionTree, FindBestCategoricalSplitCartBooleanForClassification) {
   // Small basic dataset.
   const std::vector<UnsignedExampleIdx> selected_examples = {0, 1, 2, 3, 4, 5};
