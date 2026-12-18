@@ -1408,6 +1408,11 @@ absl::Status DistributedGradientBoostedTreesWorker::CreateEvaluationCheckpoint(
     *answer->add_validations() = validation_.evaluation;
   }
 
+  if (request.checkpoint_dir().empty()) {
+    // Flush-only request (no checkpoint files written).
+    return absl::OkStatus();
+  }
+
   // Export the worker predictions.
   const auto path = ValidationPredictionCheckpointPath(
       request.checkpoint_dir(), EvaluationWorkerIdx(), NumEvaluationWorkers());
