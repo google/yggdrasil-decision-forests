@@ -15,6 +15,7 @@
 
 #include "yggdrasil_decision_forests/learner/distributed_gradient_boosted_trees/distributed_gradient_boosted_trees.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -548,6 +549,174 @@ TEST_F(DatasetAdult, UnlimitedMaxDepth) {
   EXPECT_EQ(gbt_model_depth_1->decision_trees()[0]->NumNodes(), 1);
 }
 
+TEST_F(DatasetAdult, TotalMaxNumNodesAndFinalization) {
+  deployment_config_.set_cache_path(
+      file::JoinPath(test::TmpDirectory(), "total_max_num_nodes"));
+  deployment_config_.set_try_resume_training(true);
+  pass_validation_dataset_ = true;
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(20);
+  spe_config->mutable_gbt()->set_total_max_num_nodes(100);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_LE(gbt_model->NumNodes(), 100);
+  EXPECT_GT(gbt_model->NumTrees(), 0);
+  EXPECT_LT(gbt_model->NumTrees(), 20);
+  // Structural variable importances and leaf indices are precomputed.
+  EXPECT_FALSE(gbt_model->precomputed_variable_importances().empty());
+  std::vector<int32_t> leaves(gbt_model->NumTrees(), -1);
+  ASSERT_OK(
+      gbt_model->PredictGetLeaves(test_dataset_, 0, absl::MakeSpan(leaves)));
+  for (const int32_t leaf_idx : leaves) {
+    EXPECT_GE(leaf_idx, 0);
+  }
+  ASSERT_GT(gbt_model->training_logs().entries_size(), 0);
+  EXPECT_TRUE(gbt_model->training_logs().entries(0).has_time());
+  EXPECT_GE(gbt_model->training_logs().entries(0).time(), 0.f);
+  // Final training log entry and model validation loss are backfilled even when
+  // stopping early on total_max_num_nodes.
+  const auto& last_entry = gbt_model->training_logs().entries(
+      gbt_model->training_logs().entries_size() - 1);
+  EXPECT_TRUE(last_entry.has_validation_loss());
+  EXPECT_FALSE(last_entry.validation_secondary_metrics().empty());
+  EXPECT_FALSE(std::isnan(gbt_model->validation_loss()));
+  EXPECT_FLOAT_EQ(gbt_model->validation_loss(), last_entry.validation_loss());
+  // Stopping on total_max_num_nodes must not persist a post-loop checkpoint
+  // whose worker predictions include partial updates from the aborted tree.
+  const std::string snapshot_dir = file::JoinPath(
+      deployment_config_.cache_path(), kFileNameCheckPoint, kFileNameSnapshot);
+  ASSERT_OK_AND_ASSIGN(const std::deque<int> snapshots,
+                       utils::GetSnapshots(snapshot_dir));
+  EXPECT_THAT(snapshots, ElementsAre(0));
+}
+
+TEST_F(DatasetAdult, StopTrainingTrigger) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  const std::string dataset_path = absl::StrCat(
+      "csv:", file::JoinPath(EffectiveDatasetRootDirectory(),
+                             dataset_filename_));
+  dataset::CreateDataSpec(dataset_path, false, {}, &dataspec_);
+  ASSERT_OK_AND_ASSIGN(
+      auto learner, model::GetLearner(train_config_, deployment_config_));
+  std::atomic<bool> stop_trigger{true};
+  learner->set_stop_training_trigger(&stop_trigger);
+  ASSERT_OK_AND_ASSIGN(auto mdl,
+                       learner->TrainWithStatus(dataset_path, dataspec_));
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          mdl.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_EQ(gbt_model->NumTrees(), 0);
+}
+
+TEST_F(DatasetAdult, CompareWithClassicalAlgorithmHessianGain) {
+  // Classical algorithm with Hessian gain and regularization.
+  train_config_ = PARSE_TEST_PROTO(R"pb(
+    learner: "GRADIENT_BOOSTED_TREES"
+    task: CLASSIFICATION
+    label: "income"
+    features: "^(?!.*education).*$"
+    [yggdrasil_decision_forests.model.gradient_boosted_trees.proto
+         .gradient_boosted_trees_config] {
+      num_trees: 3
+      validation_set_ratio: 0.0
+      use_hessian_gain: true
+      l1_regularization: 0.5
+      l2_regularization: 1.5
+      l2_regularization_categorical: 2.5
+      min_sum_hessian_in_leaf: 5.0
+      decision_tree { max_depth: 3 }
+    }
+  )pb");
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  gbt_model->mutable_training_logs()->Clear();
+  const auto description_classical = model_->DescriptionAndStatistics(true);
+
+  // Distributed algorithm with identical Hessian gain and regularization.
+  train_config_ = PARSE_TEST_PROTO(R"pb(
+    learner: "DISTRIBUTED_GRADIENT_BOOSTED_TREES"
+    task: CLASSIFICATION
+    label: "income"
+    features: "^(?!.*education).*$"
+    [yggdrasil_decision_forests.model.distributed_gradient_boosted_trees.proto
+         .distributed_gradient_boosted_trees_config] {
+      worker_logs: false
+      gbt {
+        num_trees: 3
+        use_hessian_gain: true
+        l1_regularization: 0.5
+        l2_regularization: 1.5
+        l2_regularization_categorical: 2.5
+        min_sum_hessian_in_leaf: 5.0
+        decision_tree { max_depth: 3 }
+      }
+      create_cache { max_unique_values_for_discretized_numerical: 0 }
+    }
+  )pb");
+  TrainAndEvaluateModel();
+  auto* distributed_gbt_model =
+      dynamic_cast<gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  distributed_gbt_model->mutable_training_logs()->Clear();
+  const auto description_distributed = model_->DescriptionAndStatistics(true);
+
+  const std::string clean_description_classical = absl::StrReplaceAll(
+      description_classical, {{"Early stopping triggered: false\n", ""}});
+  const std::string clean_description_distributed = absl::StrReplaceAll(
+      description_distributed, {{"Early stopping triggered: NOT_SET\n", ""}});
+  EXPECT_EQ(clean_description_classical, clean_description_distributed);
+}
+
+TEST_F(DatasetAdult, HessianGainDiscretizedNumerical) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  spe_config->mutable_gbt()->set_use_hessian_gain(true);
+  spe_config->mutable_gbt()->set_l2_regularization(1.0);
+  spe_config->mutable_gbt()->set_min_sum_hessian_in_leaf(2.0);
+  spe_config->mutable_create_cache()->set_force_numerical_discretization(true);
+  spe_config->mutable_create_cache()
+      ->set_max_unique_values_for_discretized_numerical(32);
+  TrainAndEvaluateModel();
+  EXPECT_GT(metric::Accuracy(evaluation_), 0.84);
+}
+
+TEST(DistributedLearnerSpec, PredefinedHyperParameterSpaceAndWiredParams) {
+  model::proto::TrainingConfig config;
+  config.set_learner("DISTRIBUTED_GRADIENT_BOOSTED_TREES");
+  config.set_label("label");
+  ASSERT_OK_AND_ASSIGN(auto learner, model::GetLearner(config));
+  ASSERT_OK_AND_ASSIGN(const auto spec,
+                       learner->GetGenericHyperParameterSpecification());
+  EXPECT_TRUE(spec.fields().contains("categorical_algorithm"));
+  EXPECT_TRUE(spec.fields().contains("l1_regularization"));
+  EXPECT_TRUE(spec.fields().contains("l2_regularization"));
+  EXPECT_TRUE(spec.fields().contains("l2_categorical_regularization"));
+  EXPECT_TRUE(spec.fields().contains("min_sum_hessian_in_leaf"));
+  EXPECT_TRUE(spec.fields().contains("ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("cross_entropy_ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("lambda_loss"));
+  EXPECT_TRUE(spec.fields().contains("multinomial_initial_class_priors"));
+  EXPECT_TRUE(spec.fields().contains("total_max_num_nodes"));
+  EXPECT_TRUE(spec.fields().contains("in_split_min_examples_check"));
+  EXPECT_TRUE(spec.fields().contains("keep_non_leaf_label_distribution"));
+  ASSERT_OK_AND_ASSIGN(const auto space,
+                       learner->PredefinedHyperParameterSpace());
+  EXPECT_GE(space.fields_size(), 5);
+}
+
 class DatasetIris : public utils::TrainAndTestTester {
   void SetUp() override {
     train_config_ = PARSE_TEST_PROTO(R"pb(
@@ -994,7 +1163,7 @@ TEST(CheckConfiguration, SuccessIfNoDiscretization) {
       internal::CheckConfiguration(deployment_config, data_spec, spe_config));
 }
 
-TEST(CheckConfiguration, FailsIfUseHessianGain) {
+TEST(CheckConfiguration, FailsIfMinSumHessianWithoutHessianGain) {
   dataset::proto::DataSpecification data_spec = PARSE_TEST_PROTO(R"pb(
     columns { type: NUMERICAL name: "num" }
   )pb");
@@ -1002,11 +1171,22 @@ TEST(CheckConfiguration, FailsIfUseHessianGain) {
   deployment_config.set_cache_path(
       file::JoinPath(test::TmpDirectory(), "working_directory"));
   proto::DistributedGradientBoostedTreesTrainingConfig spe_config;
-  spe_config.mutable_gbt()->set_use_hessian_gain(true);
+  spe_config.mutable_gbt()->set_use_hessian_gain(false);
+  spe_config.mutable_gbt()->set_min_sum_hessian_in_leaf(1.0);
   EXPECT_THAT(
       internal::CheckConfiguration(deployment_config, data_spec, spe_config),
       StatusIs(absl::StatusCode::kInvalidArgument,
-               HasSubstr("use_hessian_gain")));
+               HasSubstr("min_sum_hessian_in_leaf")));
+
+  spe_config.mutable_gbt()->set_use_hessian_gain(true);
+  EXPECT_OK(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config));
+
+  spe_config.mutable_gbt()->set_min_sum_hessian_in_leaf(-1.0);
+  EXPECT_THAT(
+      internal::CheckConfiguration(deployment_config, data_spec, spe_config),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("non-negative")));
 }
 
 TEST(CheckConfiguration, FailsIfRankingWithSquaredError) {

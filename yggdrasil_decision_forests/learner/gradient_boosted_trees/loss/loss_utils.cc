@@ -207,6 +207,8 @@ absl::Status SetLeafValueWithNewtonRaphsonStep(
   if (gbt_config.use_hessian_gain()) {
     reg->set_sum_gradients(sum_gradients);
     reg->set_sum_hessians(sum_hessians);
+    reg->set_sum_weights(
+        label_statistics.regression_with_hessian().labels().count());
   } else {
     *reg->mutable_distribution() =
         label_statistics.regression_with_hessian().labels();

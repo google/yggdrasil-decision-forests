@@ -739,6 +739,221 @@ TEST_F(AbaloneRegressionDataset,
   EXPECT_GT(splits.front().label_statistics[1].num_examples(), 0);
 }
 
+TEST_F(AbaloneRegressionDataset, HessianGainSplitAndRegularization) {
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  const std::vector<float> hessians(dataset_->num_examples(), 1.0f);
+  RegressionHessianGainLabelAccessor label_accessor(
+      dataset_->regression_labels(), hessians, dataset_->weights(),
+      /*hessian_l1=*/0.5, /*hessian_l2_numerical=*/1.0,
+      /*hessian_l2_categorical=*/2.0, /*min_sum_hessian_in_leaf=*/5.0,
+      /*hessian_split_score_subtract_parent=*/true);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_,
+                          LabelAccessorType::kHessianNumerical)
+          .value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+  // Test both categorical (col 0 = Type) and numerical (col 1 = LongestShell).
+  SplitPerOpenNode splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{{0, 1}}, example_to_node, data_spec_, label_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(), &splits}));
+  ASSERT_EQ(NumValidSplits(splits), 1);
+  EXPECT_GT(splits.front().condition.split_score(), 0.f);
+  EXPECT_GE(splits.front().label_statistics[0].regression_with_hessian().sum_hessian(),
+            5.0);
+  EXPECT_GE(splits.front().label_statistics[1].regression_with_hessian().sum_hessian(),
+            5.0);
+
+  // Setting min_sum_hessian_in_leaf larger than total hessian blocks all splits.
+  RegressionHessianGainLabelAccessor strict_accessor(
+      dataset_->regression_labels(), hessians, dataset_->weights(),
+      /*hessian_l1=*/0.0, /*hessian_l2_numerical=*/0.0,
+      /*hessian_l2_categorical=*/0.0,
+      /*min_sum_hessian_in_leaf=*/dataset_->num_examples() + 1.0,
+      /*hessian_split_score_subtract_parent=*/true);
+  SplitPerOpenNode blocked_splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{{0, 1}}, example_to_node, data_spec_, strict_accessor, {label_stats},
+       /*has_multiple_node_idxs_=*/false, dataset_.get(), &blocked_splits}));
+  EXPECT_EQ(NumValidSplits(blocked_splits), 0);
+}
+
+TEST_F(AdultClassificationDataset,
+       InSplitMinExamplesFalseAndDropNonLeafDistribution) {
+  dt_config_.set_max_depth(3);
+  dt_config_.set_min_examples(15000);
+  dt_config_.set_in_split_min_examples_check(false);
+  dt_config_.set_keep_non_leaf_label_distribution(false);
+  dt_config_.set_store_detailed_label_distribution(false);
+
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  ClassificationLabelAccessor label_accessor(
+      dataset_->categorical_labels(), dataset_->weights(), /*num_classes=*/3);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+  ASSERT_OK(tree_builder->SetRootValue(label_stats));
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+
+  // Root has 22792 >= 15000 examples; with in_split_min_examples_check=false,
+  // a split with child < 15000 examples (e.g., age >= 27.5 with 5569 neg) is
+  // allowed, whereas with in_split_min_examples_check=true it would be blocked.
+  SplitPerOpenNode splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{{0 /*age*/}}, example_to_node, data_spec_, label_accessor,
+       {label_stats}, /*has_multiple_node_idxs_=*/false, dataset_.get(),
+       &splits}));
+  ASSERT_EQ(NumValidSplits(splits), 1);
+  EXPECT_LT(splits.front().label_statistics[0].num_examples(), 15000);
+
+  ASSERT_OK(tree_builder->ApplySplitToTree(splits).status());
+  tree_builder->FinalizeOpenNodesAsLeaves();
+  // Non-leaf label distribution was dropped; leaf detailed distribution was
+  // dropped.
+  EXPECT_FALSE(tree_builder->tree().root().node().has_classifier());
+  EXPECT_FALSE(
+      tree_builder->tree().root().neg_child()->node().classifier().has_distribution());
+}
+
+TEST_F(AdultClassificationDataset,
+       RootBelowMinExamplesSkipsSplitAndFinalizesLeaf) {
+  dt_config_.set_max_depth(3);
+  dt_config_.set_min_examples(dataset_->num_examples() + 1);
+  dt_config_.set_store_detailed_label_distribution(false);
+
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  ClassificationLabelAccessor label_accessor(
+      dataset_->categorical_labels(), dataset_->weights(), /*num_classes=*/3);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+  ASSERT_OK(tree_builder->SetRootValue(label_stats));
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+
+  // Root has fewer examples than min_examples: FindBestSplits must return OK
+  // without hitting splitter DCHECK(is_target_node[0]) / OOB, and
+  // ApplySplitToTree must close the root as a leaf dropping detailed
+  // distribution.
+  std::vector<int> all_features(config_link_.features().begin(),
+                                config_link_.features().end());
+  SplitPerOpenNode splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{all_features}, example_to_node, data_spec_, label_accessor,
+       {label_stats}, /*has_multiple_node_idxs_=*/false, dataset_.get(),
+       &splits}));
+  EXPECT_EQ(NumValidSplits(splits), 0);
+
+  ASSERT_OK_AND_ASSIGN(const auto remapping,
+                       tree_builder->ApplySplitToTree(splits));
+  EXPECT_EQ(remapping.num_dst_nodes, 0);
+  EXPECT_TRUE(tree_builder->tree().root().IsLeaf());
+  EXPECT_FALSE(
+      tree_builder->tree().root().node().classifier().has_distribution());
+}
+
+TEST(BooleanFeatureSplitting, InSplitMinExamplesCheck) {
+  std::string csv = "flag,label\n";
+  for (int i = 0; i < 16; ++i) {
+    absl::StrAppend(&csv, "0,A\n");
+  }
+  for (int i = 0; i < 4; ++i) {
+    absl::StrAppend(&csv, "1,B\n");
+  }
+  const std::string csv_path =
+      file::JoinPath(test::TmpDirectory(), "boolean_split.csv");
+  ASSERT_OK(file::SetContent(csv_path, csv));
+
+  dataset::proto::DataSpecificationGuide guide;
+  auto* flag_guide = guide.add_column_guides();
+  flag_guide->set_column_name_pattern("^flag$");
+  flag_guide->set_type(dataset::proto::ColumnType::BOOLEAN);
+  dataset::proto::DataSpecification data_spec;
+  dataset::CreateDataSpec(absl::StrCat("csv:", csv_path), false, guide,
+                          &data_spec);
+
+  dataset::VerticalDataset vertical_dataset;
+  ASSERT_OK(
+      LoadVerticalDataset(absl::StrCat("csv:", csv_path), data_spec,
+                          &vertical_dataset));
+  const std::string sharded_path =
+      absl::StrCat("csv:", file::JoinPath(test::TmpDirectory(),
+                                          "boolean_split_sharded.csv@2"));
+  ASSERT_OK(SaveVerticalDataset(vertical_dataset, sharded_path,
+                                /*num_records_by_shard=*/10));
+
+  distribute::proto::Config distribute_config;
+  distribute_config.set_implementation_key("MULTI_THREAD");
+  distribute_config.MutableExtension(distribute::proto::multi_thread)
+      ->set_num_workers(2);
+  dataset_cache::proto::CreateDatasetCacheConfig create_cache_config;
+  create_cache_config.set_label_column_idx(1);
+  const std::string cache_path =
+      file::JoinPath(test::TmpDirectory(), "boolean_split_cache");
+  ASSERT_OK(dataset_cache::CreateDatasetCacheFromShardedFiles(
+      sharded_path, data_spec, nullptr, cache_path, create_cache_config,
+      distribute_config));
+
+  ASSERT_OK_AND_ASSIGN(
+      auto dataset,
+      dataset_cache::DatasetCacheReader::Create(cache_path, {}));
+
+  model::proto::TrainingConfig config;
+  config.set_task(model::proto::Task::CLASSIFICATION);
+  config.set_label("label");
+  model::proto::TrainingConfigLinking config_link;
+  ASSERT_OK(AbstractLearner::LinkTrainingConfig(config, data_spec,
+                                                &config_link));
+
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  ClassificationLabelAccessor label_accessor(
+      dataset->categorical_labels(), dataset->weights(),
+      data_spec.columns(1).categorical().number_of_unique_values());
+  auto example_to_node = CreateExampleToNodeMap(dataset->num_examples());
+
+  // With in_split_min_examples_check=true and min_examples=10, the split with
+  // 4 positive examples is rejected.
+  decision_tree::proto::DecisionTreeTrainingConfig dt_config;
+  dt_config.set_max_depth(3);
+  dt_config.set_min_examples(10);
+  dt_config.set_in_split_min_examples_check(true);
+  decision_tree::SetDefaultHyperParameters(&dt_config);
+  ASSERT_OK_AND_ASSIGN(auto strict_builder,
+                       TreeBuilder::Create(config, config_link, dt_config));
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(strict_builder->AggregateLabelStatistics(
+      label_accessor, &label_stats, &thread_pool));
+  SplitPerOpenNode strict_splits;
+  ASSERT_OK(strict_builder->FindBestSplits(
+      {{{0 /*flag*/}}, example_to_node, data_spec, label_accessor,
+       {label_stats}, /*has_multiple_node_idxs_=*/false, dataset.get(),
+       &strict_splits}));
+  EXPECT_EQ(NumValidSplits(strict_splits), 0);
+
+  // With in_split_min_examples_check=false, the boolean split is accepted.
+  dt_config.set_in_split_min_examples_check(false);
+  ASSERT_OK_AND_ASSIGN(auto relaxed_builder,
+                       TreeBuilder::Create(config, config_link, dt_config));
+  SplitPerOpenNode relaxed_splits;
+  ASSERT_OK(relaxed_builder->FindBestSplits(
+      {{{0 /*flag*/}}, example_to_node, data_spec, label_accessor,
+       {label_stats}, /*has_multiple_node_idxs_=*/false, dataset.get(),
+       &relaxed_splits}));
+  ASSERT_EQ(NumValidSplits(relaxed_splits), 1);
+  EXPECT_EQ(relaxed_splits.front().label_statistics[0].num_examples(), 16);
+  EXPECT_EQ(relaxed_splits.front().label_statistics[1].num_examples(), 4);
+}
+
 }  // namespace
 }  // namespace distributed_decision_tree
 }  // namespace model
