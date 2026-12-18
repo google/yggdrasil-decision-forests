@@ -1012,6 +1012,52 @@ TYPED_TEST(FindBestSplitTest, FindBestNumericalSplitHistogramForRegression) {
       SplitSearchResult::kInvalidAttribute);
 }
 
+// The weighted number of examples of the condition is the total of the node,
+// also when the best threshold is not the last one evaluated.
+TYPED_TEST(FindBestSplitTest,
+           FindBestNumericalSplitHistogramForRegressionWeightedCounts) {
+  const std::vector<UnsignedExampleIdx> selected_examples = {0, 1, 2, 3};
+  std::vector<float> weights;
+  if constexpr (TestFixture::kWeighted) {
+    weights = {1.f, 2.f, 3.f, 4.f};
+  }
+  const std::vector<float> attributes = {0, 1, 2, 3};
+  const std::vector<float> labels = {0, 0, 1, 1};
+  utils::NormalDistributionDouble label_distribution;
+  for (int example_idx = 0; example_idx < selected_examples.size();
+       example_idx++) {
+    if constexpr (TestFixture::kWeighted) {
+      label_distribution.Add(labels[example_idx], weights[example_idx]);
+    } else {
+      label_distribution.Add(labels[example_idx]);
+    }
+  }
+  // Candidate thresholds: 0.5, 1.5 and 2.5.
+  proto::DecisionTreeTrainingConfig dt_config;
+  dt_config.mutable_numerical_split()->set_type(
+      proto::NumericalSplit::HISTOGRAM_EQUAL_WIDTH);
+  dt_config.mutable_numerical_split()->set_num_candidates(3);
+  proto::NodeCondition best_condition;
+  utils::RandomEngine random(123456);
+  EXPECT_EQ(
+      FindSplitLabelRegressionFeatureNumericalHistogram<TestFixture::kWeighted>(
+          selected_examples, weights, attributes, labels,
+          /*na_replacement=*/1.5f, /*min_num_obs=*/1, dt_config,
+          label_distribution, -1, &random, &best_condition)
+          .value(),
+      SplitSearchResult::kBetterSplitFound);
+  EXPECT_EQ(best_condition.condition().higher_condition().threshold(), 1.5f);
+  EXPECT_EQ(best_condition.num_training_examples_without_weight(), 4);
+  EXPECT_EQ(best_condition.num_pos_training_examples_without_weight(), 2);
+  if constexpr (TestFixture::kWeighted) {
+    EXPECT_EQ(best_condition.num_training_examples_with_weight(), 10);
+    EXPECT_EQ(best_condition.num_pos_training_examples_with_weight(), 7);
+  } else {
+    EXPECT_EQ(best_condition.num_training_examples_with_weight(), 4);
+    EXPECT_EQ(best_condition.num_pos_training_examples_with_weight(), 2);
+  }
+}
+
 TYPED_TEST(FindBestSplitTest, FindBestNumericalSplitCartNumericalLabelBase) {
   std::vector<float> weights;
   if constexpr (TestFixture::kWeighted) {
