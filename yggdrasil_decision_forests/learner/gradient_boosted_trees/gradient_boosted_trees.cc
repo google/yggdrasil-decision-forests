@@ -3090,12 +3090,20 @@ absl::Status ExtractValidationDataset(const VerticalDataset& dataset,
                   return a.size() > b.size();
                 });
 
-      // Sampling per groups.
+      // Sampling per groups: by decreasing size, a group goes to the
+      // validation set if this brings the size of the validation set closer
+      // to "validation_set_ratio" of the examples assigned so far (including
+      // the group). The validation set then contains "validation_set_ratio"
+      // of the examples (like the sampling per example), for each range of
+      // group sizes, and a group much larger than the target goes to the
+      // training set.
+      double num_assigned_rows = 0;
       for (const auto& group : rows_per_groups_decreasing_volume) {
-        auto& dst = (training_rows.size() * validation_set_ratio <
-                     validation_rows.size())
-                        ? training_rows
-                        : validation_rows;
+        num_assigned_rows += group.size();
+        auto& dst = (validation_rows.size() + 0.5 * group.size() <
+                     validation_set_ratio * num_assigned_rows)
+                        ? validation_rows
+                        : training_rows;
         dst.insert(dst.end(), group.begin(), group.end());
       }
       LOG(INFO) << "Split training/validation dataset by \""
