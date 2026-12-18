@@ -1486,6 +1486,25 @@ TYPED_TEST(FindBestSplitTest, FindBestCategoricalSplitCartNumericalLabels) {
   LOG(INFO) << "Condition:\n" << best_condition.DebugString();
 }
 
+TEST(DecisionTree, NumTrialsForRandomCategoricalSplit) {
+  proto::Categorical::Random config;
+  config.set_num_trial_exponent(2);
+  config.set_max_num_trials(5000);
+  const auto num_trials = NumTrialsForRandomCategoricalSplit(config);
+  EXPECT_EQ(num_trials(0), 32);
+  EXPECT_EQ(num_trials(10), 132);
+  EXPECT_EQ(num_trials(70), 4932);
+  EXPECT_EQ(num_trials(71), 5000);
+  // Large dictionaries: "32 + active^2" exceeds the range of an int. Before
+  // the fix, the conversion was undefined behavior (in practice, a negative
+  // number of trials).
+  EXPECT_EQ(num_trials(46341), 5000);
+  EXPECT_EQ(num_trials(1000000), 5000);
+  config.set_max_num_trials(std::numeric_limits<int>::max());
+  EXPECT_EQ(NumTrialsForRandomCategoricalSplit(config)(100000),
+            std::numeric_limits<int>::max());
+}
+
 // With "min_num_obs", the order of the categories with the same label mean
 // matters: only the prefixes of the sorted categories are tested. The ties are
 // broken by category index.
