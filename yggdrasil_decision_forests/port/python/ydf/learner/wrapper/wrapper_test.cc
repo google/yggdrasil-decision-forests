@@ -164,7 +164,7 @@ class FakeAlgorithmLearner(generic_learner.GenericCCLearner):
       features is determined automatically. Otherwise, if
       include_all_columns=False (default) only the column listed in `features`
       are imported. If include_all_columns=True, all the columns are imported as
-      features and only the semantic of the columns NOT in `columns` is 
+      features and only the semantic of the columns NOT in `features` is
       determined automatically. If specified,  defines the order of the features
       - any non-listed features are appended in-order after the specified
       features (if include_all_columns=True).
@@ -182,7 +182,7 @@ class FakeAlgorithmLearner(generic_learner.GenericCCLearner):
       before training. Discretized numerical columns are faster to train with,
       but they can have a negative impact on the model quality. Using
       `discretize_numerical_columns=True` is equivalent as setting the column
-      semantic DISCRETIZED_NUMERICAL in the `column` argument. See the
+      semantic DISCRETIZED_NUMERICAL in the `features` argument. See the
       definition of DISCRETIZED_NUMERICAL for more details.
     num_discretized_numerical_bins: Number of bins used when disretizing
       numerical columns.
@@ -206,7 +206,7 @@ class FakeAlgorithmLearner(generic_learner.GenericCCLearner):
       it forces a specific order for the label classes. All label values
       present in the dataset must be included in this list.
     data_spec: Dataspec to be used (advanced). If a data spec is given,
-      `columns`, `include_all_columns`, `max_vocab_count`,
+      `include_all_columns`, `max_vocab_count`,
       `min_vocab_frequency`, `discretize_numerical_columns` and 
       `num_discretized_numerical_bins` will be ignored.
     extra_training_config: Training configuration proto (advanced). If set, this
