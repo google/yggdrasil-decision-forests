@@ -15,6 +15,7 @@
 
 #include "yggdrasil_decision_forests/learner/distributed_gradient_boosted_trees/distributed_gradient_boosted_trees.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -546,6 +547,94 @@ TEST_F(DatasetAdult, UnlimitedMaxDepth) {
   ASSERT_NE(gbt_model_depth_1, nullptr);
   ASSERT_EQ(gbt_model_depth_1->NumTrees(), 2);
   EXPECT_EQ(gbt_model_depth_1->decision_trees()[0]->NumNodes(), 1);
+}
+
+TEST_F(DatasetAdult, TotalMaxNumNodesAndFinalization) {
+  deployment_config_.set_cache_path(
+      file::JoinPath(test::TmpDirectory(), "total_max_num_nodes"));
+  deployment_config_.set_try_resume_training(true);
+  pass_validation_dataset_ = true;
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(20);
+  spe_config->mutable_gbt()->set_total_max_num_nodes(100);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_LE(gbt_model->NumNodes(), 100);
+  EXPECT_GT(gbt_model->NumTrees(), 0);
+  EXPECT_LT(gbt_model->NumTrees(), 20);
+  // Structural variable importances and leaf indices are precomputed.
+  EXPECT_FALSE(gbt_model->precomputed_variable_importances().empty());
+  std::vector<int32_t> leaves(gbt_model->NumTrees(), -1);
+  ASSERT_OK(
+      gbt_model->PredictGetLeaves(test_dataset_, 0, absl::MakeSpan(leaves)));
+  for (const int32_t leaf_idx : leaves) {
+    EXPECT_GE(leaf_idx, 0);
+  }
+  ASSERT_GT(gbt_model->training_logs().entries_size(), 0);
+  EXPECT_TRUE(gbt_model->training_logs().entries(0).has_time());
+  EXPECT_GE(gbt_model->training_logs().entries(0).time(), 0.f);
+  // Final training log entry and model validation loss are backfilled even when
+  // stopping early on total_max_num_nodes.
+  const auto& last_entry = gbt_model->training_logs().entries(
+      gbt_model->training_logs().entries_size() - 1);
+  EXPECT_TRUE(last_entry.has_validation_loss());
+  EXPECT_FALSE(last_entry.validation_secondary_metrics().empty());
+  EXPECT_FALSE(std::isnan(gbt_model->validation_loss()));
+  EXPECT_FLOAT_EQ(gbt_model->validation_loss(), last_entry.validation_loss());
+  // Stopping on total_max_num_nodes must not persist a post-loop checkpoint
+  // whose worker predictions include partial updates from the aborted tree.
+  const std::string snapshot_dir = file::JoinPath(
+      deployment_config_.cache_path(), kFileNameCheckPoint, kFileNameSnapshot);
+  ASSERT_OK_AND_ASSIGN(const std::deque<int> snapshots,
+                       utils::GetSnapshots(snapshot_dir));
+  EXPECT_THAT(snapshots, ElementsAre(0));
+}
+
+TEST_F(DatasetAdult, StopTrainingTrigger) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  const std::string dataset_path = absl::StrCat(
+      "csv:", file::JoinPath(EffectiveDatasetRootDirectory(),
+                             dataset_filename_));
+  dataset::CreateDataSpec(dataset_path, false, {}, &dataspec_);
+  ASSERT_OK_AND_ASSIGN(
+      auto learner, model::GetLearner(train_config_, deployment_config_));
+  std::atomic<bool> stop_trigger{true};
+  learner->set_stop_training_trigger(&stop_trigger);
+  ASSERT_OK_AND_ASSIGN(auto mdl,
+                       learner->TrainWithStatus(dataset_path, dataspec_));
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          mdl.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_EQ(gbt_model->NumTrees(), 0);
+}
+
+TEST(DistributedLearnerSpec, PredefinedHyperParameterSpaceAndWiredParams) {
+  model::proto::TrainingConfig config;
+  config.set_learner("DISTRIBUTED_GRADIENT_BOOSTED_TREES");
+  config.set_label("label");
+  ASSERT_OK_AND_ASSIGN(auto learner, model::GetLearner(config));
+  ASSERT_OK_AND_ASSIGN(const auto spec,
+                       learner->GetGenericHyperParameterSpecification());
+  EXPECT_TRUE(spec.fields().contains("categorical_algorithm"));
+  EXPECT_TRUE(spec.fields().contains("ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("cross_entropy_ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("lambda_loss"));
+  EXPECT_TRUE(spec.fields().contains("multinomial_initial_class_priors"));
+  EXPECT_TRUE(spec.fields().contains("total_max_num_nodes"));
+  EXPECT_TRUE(spec.fields().contains("in_split_min_examples_check"));
+  EXPECT_TRUE(spec.fields().contains("keep_non_leaf_label_distribution"));
+  ASSERT_OK_AND_ASSIGN(const auto space,
+                       learner->PredefinedHyperParameterSpace());
+  EXPECT_GE(space.fields_size(), 5);
 }
 
 class DatasetIris : public utils::TrainAndTestTester {
