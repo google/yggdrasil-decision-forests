@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "yggdrasil_decision_forests/dataset/tensorflow_no_dep/tf_example.h"
 #include "yggdrasil_decision_forests/dataset/data_spec.pb.h"
 #include "yggdrasil_decision_forests/serving/example_set.h"
+#include "yggdrasil_decision_forests/utils/status_macros.h"
 
 namespace yggdrasil_decision_forests {
 namespace serving {
@@ -178,25 +180,59 @@ absl::Status TfExampleToExampleSet(const tensorflow::Example& src,
                                    const int example_idx,
                                    const serving::FeaturesDefinition& features,
                                    serving::AbstractExampleSet* dst) {
+  if (!src.has_features()) {
+    return absl::OkStatus();
+  }
+  const auto& feature_map = src.features().feature();
+  if (feature_map.empty()) {
+    return absl::OkStatus();
+  }
+
+  // When the model has no unstacked features and the example carries more keys
+  // than the model uses, probe the example map for each model feature to avoid
+  // hashing unused keys. Models with unstacked features keep the forward loop
+  // so either stacked ("g") or individual unstacked ("g_0") keys work.
+  const std::size_t num_model_features =
+      features.fixed_length_features().size() +
+      features.categorical_set_features().size() +
+      features.numerical_vector_sequence_features().size();
+  if (features.unstacked_features().empty() &&
+      feature_map.size() > num_model_features) {
+    const auto parse_features = [&](const auto& defs) -> absl::Status {
+      for (const auto& def : defs) {
+        const auto it = feature_map.find(def.name);
+        if (it != feature_map.end()) {
+          RETURN_IF_ERROR(ParseBaseFeatureFromTfExample(
+              example_idx, def, def.name, it->second, features, dst));
+        }
+      }
+      return absl::OkStatus();
+    };
+    RETURN_IF_ERROR(parse_features(features.fixed_length_features()));
+    RETURN_IF_ERROR(parse_features(features.categorical_set_features()));
+    RETURN_IF_ERROR(
+        parse_features(features.numerical_vector_sequence_features()));
+    return absl::OkStatus();
+  }
+
   // Iterate over the source features.
-  for (const auto& fname_and_value : src.features().feature()) {
+  for (const auto& fname_and_value : feature_map) {
     // If the feature is not used by any of the "Parse*" function, this
     // indicates that the feature is not used by the model and ignored.
-
-    const auto unstacked_feature_def =
-        features.FindUnstackedFeatureDefByName(fname_and_value.first);
-    if (unstacked_feature_def.ok()) {
+    const UnstackedFeature* unstacked_feature_def =
+        features.FindUnstackedFeatureDefByNameOrNull(fname_and_value.first);
+    if (unstacked_feature_def != nullptr) {
       // Parse the unstacked feature.
       RETURN_IF_ERROR(ParseUnstackedFeatureFromTfExample(
-          example_idx, *unstacked_feature_def.value(), fname_and_value.first,
+          example_idx, *unstacked_feature_def, fname_and_value.first,
           fname_and_value.second, features, dst));
     } else {
-      const auto base_feature_def =
-          features.FindFeatureDefByName(fname_and_value.first);
-      if (base_feature_def.ok()) {
+      const FeatureDef* base_feature_def =
+          features.FindFeatureDefByNameOrNull(fname_and_value.first);
+      if (base_feature_def != nullptr) {
         // Parse the base feature.
         RETURN_IF_ERROR(ParseBaseFeatureFromTfExample(
-            example_idx, *base_feature_def.value(), fname_and_value.first,
+            example_idx, *base_feature_def, fname_and_value.first,
             fname_and_value.second, features, dst));
       }
     }
