@@ -42,6 +42,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -107,6 +108,9 @@ class DistributedGradientBoostedTreesLearner : public AbstractLearner {
 
   absl::StatusOr<model::proto::GenericHyperParameterSpecification>
   GetGenericHyperParameterSpecification() const override;
+
+  absl::StatusOr<model::proto::HyperParameterSpace>
+  PredefinedHyperParameterSpace() const override;
 
   model::proto::LearnerCapabilities Capabilities() const override;
 };
@@ -312,7 +316,8 @@ TrainWithCache(
     const std::optional<std::string>& typed_valid_path,
     absl::string_view work_directory,
     const dataset::proto::DataSpecification& data_spec,
-    const absl::string_view& log_directory, internal::Monitoring* monitoring);
+    const absl::string_view& log_directory, internal::Monitoring* monitoring,
+    std::atomic<bool>* stop_training_trigger = nullptr);
 
 // Run a single iteration of training.
 absl::Status RunIteration(
@@ -324,6 +329,7 @@ absl::Status RunIteration(
     const dataset::proto::DataSpecification& data_spec,
     const std::vector<std::string>& metric_names,
     const std::vector<int>& features, const absl::string_view& log_directory,
+    absl::Time begin_training,
     gradient_boosted_trees::GradientBoostedTreesModel* model,
     Evaluation* training_evaluation,
     distribute::AbstractManager* distribute_manager, utils::RandomEngine* rnd,
