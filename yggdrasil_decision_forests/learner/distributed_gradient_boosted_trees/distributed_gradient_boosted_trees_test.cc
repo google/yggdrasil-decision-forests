@@ -15,6 +15,7 @@
 
 #include "yggdrasil_decision_forests/learner/distributed_gradient_boosted_trees/distributed_gradient_boosted_trees.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -546,6 +547,83 @@ TEST_F(DatasetAdult, UnlimitedMaxDepth) {
   ASSERT_NE(gbt_model_depth_1, nullptr);
   ASSERT_EQ(gbt_model_depth_1->NumTrees(), 2);
   EXPECT_EQ(gbt_model_depth_1->decision_trees()[0]->NumNodes(), 1);
+}
+
+TEST_F(DatasetAdult, TrainingLogElapsedTime) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(2);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  ASSERT_EQ(gbt_model->training_logs().entries_size(), 2);
+  EXPECT_TRUE(gbt_model->training_logs().entries(0).has_time());
+  EXPECT_GE(gbt_model->training_logs().entries(0).time(), 0.f);
+  EXPECT_TRUE(gbt_model->training_logs().entries(1).has_time());
+  EXPECT_GE(gbt_model->training_logs().entries(1).time(),
+            gbt_model->training_logs().entries(0).time());
+}
+
+TEST_F(DatasetAdult, PrecomputedVariableImportancesAndLeafIndices) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(2);
+  TrainAndEvaluateModel();
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          model_.get());
+  ASSERT_NE(gbt_model, nullptr);
+  ASSERT_EQ(gbt_model->NumTrees(), 2);
+  EXPECT_FALSE(gbt_model->precomputed_variable_importances().empty());
+  std::vector<int32_t> leaves(gbt_model->NumTrees(), -1);
+  ASSERT_OK(
+      gbt_model->PredictGetLeaves(test_dataset_, 0, absl::MakeSpan(leaves)));
+  for (const int32_t leaf_idx : leaves) {
+    EXPECT_GE(leaf_idx, 0);
+  }
+}
+
+TEST_F(DatasetAdult, StopTrainingTrigger) {
+  auto* spe_config = train_config_.MutableExtension(
+      distributed_gradient_boosted_trees::proto::
+          distributed_gradient_boosted_trees_config);
+  spe_config->mutable_gbt()->set_num_trees(10);
+  const std::string dataset_path = absl::StrCat(
+      "csv:", file::JoinPath(EffectiveDatasetRootDirectory(),
+                             dataset_filename_));
+  dataset::CreateDataSpec(dataset_path, false, {}, &dataspec_);
+  ASSERT_OK_AND_ASSIGN(
+      auto learner, model::GetLearner(train_config_, deployment_config_));
+  std::atomic<bool> stop_trigger{true};
+  learner->set_stop_training_trigger(&stop_trigger);
+  ASSERT_OK_AND_ASSIGN(auto mdl,
+                       learner->TrainWithStatus(dataset_path, dataspec_));
+  auto* gbt_model =
+      dynamic_cast<const gradient_boosted_trees::GradientBoostedTreesModel*>(
+          mdl.get());
+  ASSERT_NE(gbt_model, nullptr);
+  EXPECT_EQ(gbt_model->NumTrees(), 0);
+}
+
+TEST(DistributedLearnerSpec, PredefinedHyperParameterSpaceAndWiredParams) {
+  model::proto::TrainingConfig config;
+  config.set_learner("DISTRIBUTED_GRADIENT_BOOSTED_TREES");
+  config.set_label("label");
+  ASSERT_OK_AND_ASSIGN(auto learner, model::GetLearner(config));
+  ASSERT_OK_AND_ASSIGN(const auto spec,
+                       learner->GetGenericHyperParameterSpecification());
+  EXPECT_TRUE(spec.fields().contains("categorical_algorithm"));
+  EXPECT_TRUE(spec.fields().contains("ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("cross_entropy_ndcg_truncation"));
+  EXPECT_TRUE(spec.fields().contains("lambda_loss"));
+  EXPECT_TRUE(spec.fields().contains("multinomial_initial_class_priors"));
+  ASSERT_OK_AND_ASSIGN(const auto space,
+                       learner->PredefinedHyperParameterSpace());
+  EXPECT_GE(space.fields_size(), 5);
 }
 
 class DatasetIris : public utils::TrainAndTestTester {

@@ -16,6 +16,7 @@
 #include "yggdrasil_decision_forests/learner/distributed_gradient_boosted_trees/distributed_gradient_boosted_trees.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <deque>
@@ -166,6 +167,10 @@ DistributedGradientBoostedTreesLearner::GetGenericHyperParameterSpecification()
            GBTL::kHParamLoss,
            GBTL::kHParamFocalLossAlpha,
            GBTL::kHParamFocalLossGamma,
+           GBTL::kHParamNDCGTruncation,
+           GBTL::kHParamXENDCGTruncation,
+           GBTL::kHParamLambdaLoss,
+           GBTL::kHParamMultinomialInitializeClassPriors,
            decision_tree::kHParamMaxDepth,
            decision_tree::kHParamMinExamples,
            decision_tree::kHParamNumCandidateAttributes,
@@ -246,6 +251,55 @@ DistributedGradientBoostedTreesLearner::GetGenericHyperParameterSpecification()
   return hparam_def;
 }
 
+absl::StatusOr<model::proto::HyperParameterSpace>
+DistributedGradientBoostedTreesLearner::PredefinedHyperParameterSpace() const {
+  using GBTL = gradient_boosted_trees::GradientBoostedTreesLearner;
+  model::proto::HyperParameterSpace space;
+
+  decision_tree::PredefinedHyperParameterCategoricalSpace(&space);
+
+  {
+    auto* field = space.add_fields();
+    field->set_name(decision_tree::kHParamMaxDepth);
+    auto* cands = field->mutable_discrete_candidates();
+    cands->add_possible_values()->set_integer(3);
+    cands->add_possible_values()->set_integer(4);
+    cands->add_possible_values()->set_integer(6);
+    cands->add_possible_values()->set_integer(8);
+  }
+
+  {
+    auto* field = space.add_fields();
+    field->set_name(GBTL::kHParamShrinkage);
+    auto* cands = field->mutable_discrete_candidates();
+    cands->add_possible_values()->set_real(0.02);
+    cands->add_possible_values()->set_real(0.05);
+    cands->add_possible_values()->set_real(0.10);
+  }
+
+  {
+    auto* field = space.add_fields();
+    field->set_name(decision_tree::kHParamMinExamples);
+    auto* cands = field->mutable_discrete_candidates();
+    cands->add_possible_values()->set_integer(5);
+    cands->add_possible_values()->set_integer(7);
+    cands->add_possible_values()->set_integer(10);
+    cands->add_possible_values()->set_integer(20);
+  }
+
+  {
+    auto* field = space.add_fields();
+    field->set_name(decision_tree::kHParamNumCandidateAttributesRatio);
+    auto* cands = field->mutable_discrete_candidates();
+    cands->add_possible_values()->set_real(0.2);
+    cands->add_possible_values()->set_real(0.5);
+    cands->add_possible_values()->set_real(0.9);
+    cands->add_possible_values()->set_real(1.0);
+  }
+
+  return space;
+}
+
 absl::StatusOr<std::unique_ptr<AbstractModel>>
 DistributedGradientBoostedTreesLearner::TrainWithStatusImpl(
     const absl::string_view typed_path,
@@ -308,11 +362,12 @@ DistributedGradientBoostedTreesLearner::TrainWithStatusImpl(
 
   // Train the model.
   monitoring.BeginTraining();
-  ASSIGN_OR_RETURN(auto model,
-                   internal::TrainWithCache(
-                       updated_deployment, config, config_link, spe_config,
-                       dataset_cache_path, typed_valid_path, work_directory,
-                       data_spec, log_directory(), &monitoring));
+  ASSIGN_OR_RETURN(
+      auto model,
+      internal::TrainWithCache(
+          updated_deployment, config, config_link, spe_config,
+          dataset_cache_path, typed_valid_path, work_directory, data_spec,
+          log_directory(), &monitoring, stop_training_trigger_));
   return std::move(model);
 }
 
@@ -462,7 +517,8 @@ TrainWithCache(
     const std::optional<std::string>& typed_valid_path,
     const absl::string_view work_directory,
     const dataset::proto::DataSpecification& data_spec,
-    const absl::string_view& log_directory, internal::Monitoring* monitoring) {
+    const absl::string_view& log_directory, internal::Monitoring* monitoring,
+    std::atomic<bool>* stop_training_trigger) {
   RETURN_IF_ERROR(InitializeDirectoryStructure(work_directory));
 
   // Loss to optimize.
@@ -594,6 +650,11 @@ TrainWithCache(
 
   LOG(INFO) << "Start tree training";
   for (; iter_idx < spe_config.gbt().num_trees(); iter_idx++) {
+    if (stop_training_trigger != nullptr && *stop_training_trigger) {
+      LOG(INFO) << "Training interrupted per request.";
+      break;
+    }
+
     // Create a checkpoint.
     if (iter_idx >= minimum_iter_for_new_checkpoint &&
         ShouldCreateCheckpoint(iter_idx, time_last_checkpoint, spe_config) &&
@@ -609,8 +670,9 @@ TrainWithCache(
     const auto iter_status = RunIteration(
         iter_idx, config_link, spe_config, weak_learner_train_config,
         set_leaf_functor, &load_balancer, data_spec, metric_names,
-        input_features, log_directory, model.get(), &training_evaluation,
-        distribute_manager.get(), &random, monitoring, &validation_aggregator);
+        input_features, log_directory, begin_training, model.get(),
+        &training_evaluation, distribute_manager.get(), &random, monitoring,
+        &validation_aggregator);
     if (!iter_status.ok()) {
       LOG(WARNING) << "Iteration issue: " << iter_status.message();
     }
@@ -645,6 +707,7 @@ TrainWithCache(
       minimum_iter_for_new_checkpoint = iter_idx + 1;
       // Restart this iteration.
       iter_idx--;
+      continue;
     } else if (!iter_status.ok()) {
       return absl::Status(iter_status);
     }
@@ -681,14 +744,27 @@ TrainWithCache(
   // Finalize the model with the assumption that all the trees are used i.e. not
   // early stopping.
   if (model->training_logs().entries_size() > 0) {
-    const auto& last_entry = model->training_logs().entries(
+    auto& last_entry = *model->mutable_training_logs()->mutable_entries(
         model->training_logs().entries_size() - 1);
+    if (previous_validation_evaluation.has_value() &&
+        !last_entry.has_validation_loss() &&
+        last_entry.number_of_trees() == iter_idx) {
+      last_entry.set_validation_loss(previous_validation_evaluation->loss());
+      *last_entry.mutable_validation_secondary_metrics() = {
+          previous_validation_evaluation->metrics().begin(),
+          previous_validation_evaluation->metrics().end()};
+    }
     if (last_entry.has_validation_loss()) {
       model->set_validation_loss(last_entry.validation_loss());
     }
   }
   model->mutable_training_logs()->set_number_of_trees_in_final_model(
       model->NumTrees() / model->num_trees_per_iter());
+
+  // Precompute structural variable importances and leaf indices.
+  RETURN_IF_ERROR(model->PrecomputeVariableImportances(
+      model->AvailableStructuralVariableImportances()));
+  decision_tree::SetLeafIndices(model->mutable_decision_trees());
 
   // Export training logs.
   if (!log_directory.empty()) {
@@ -761,6 +837,7 @@ absl::Status RunIteration(
     const dataset::proto::DataSpecification& data_spec,
     const std::vector<std::string>& metric_names,
     const std::vector<int>& features, const absl::string_view& log_directory,
+    const absl::Time begin_training,
     gradient_boosted_trees::GradientBoostedTreesModel* model,
     Evaluation* training_evaluation,
     distribute::AbstractManager* distribute_manager, utils::RandomEngine* rnd,
@@ -860,8 +937,6 @@ absl::Status RunIteration(
   }
 
   // TODO: Early stopping.
-  // TODO: Maximum training time.
-  // TODO: Training interruption.
 
   // Note: The validation evaluation is asynchronous and is generally (unless a
   // checkpoint was just made, or this is the last iteration) late by one
@@ -889,6 +964,7 @@ absl::Status RunIteration(
   auto* log_entry = model->mutable_training_logs()->mutable_entries()->Add();
   log_entry->set_number_of_trees(iter_idx + 1);
   log_entry->set_training_loss(training_evaluation->loss);
+  log_entry->set_time(absl::ToDoubleSeconds(absl::Now() - begin_training));
   *log_entry->mutable_training_secondary_metrics() = {
       training_evaluation->metrics.begin(), training_evaluation->metrics.end()};
   log_entry->mutable_validation_secondary_metrics()->Resize(
