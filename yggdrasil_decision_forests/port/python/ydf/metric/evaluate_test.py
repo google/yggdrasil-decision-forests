@@ -231,7 +231,7 @@ class EvaluatePredictionTest(parameterized.TestCase):
         task=generic_model.Task.REGRESSION,
         weights=weights,
     )
-    self.assertAlmostEqual(evaluation.rmse, np.sqrt((1 + 3 * 4) / 6))
+    self.assertAlmostEqual(evaluation.rmse, np.sqrt((1 + 3 * 4) / 6))  # pyrefly: ignore[no-matching-overload]
 
   def test_integer_label_name(self):
     predictions = np.array([0.1, 0.2, 0.3])

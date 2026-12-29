@@ -34,7 +34,7 @@ class ConfusionTest(absltest.TestCase):
             "a",
             "b",
         ),
-        matrix=np.array([[1, 2], [3, 4]]),
+        matrix=np.array([[1, 2], [3, 4]]),  # pyrefly: ignore[bad-argument-type]
     )
     self.assertEqual(
         str(c),
