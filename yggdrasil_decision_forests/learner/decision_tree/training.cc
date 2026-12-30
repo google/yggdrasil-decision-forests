@@ -2099,66 +2099,56 @@ FindSplitLabelClassificationFeatureNumericalHistogram(
       (dt_config.numerical_split().type() ==
        proto::NumericalSplit::HISTOGRAM_EQUAL_WIDTH);
 
+  // Unused on the equal-width path.
+  const internal::HistogramBinner binner(
+      use_equal_width_fast_path ? absl::Span<const float>() : bins);
+
   // Compute the split score of each threshold.
-  if (!use_equal_width_fast_path) {
-    const internal::HistogramBinner binner(bins);
-    std::array<float, kHistogramBinningChunk> values;
-    std::array<int32_t, kHistogramBinningChunk> bin_idxs;
-    for (size_t begin = 0; begin < selected_examples.size();
-         begin += kHistogramBinningChunk) {
-      const size_t num_values =
-          std::min(kHistogramBinningChunk, selected_examples.size() - begin);
-      GatherHistogramValues(selected_examples.subspan(begin, num_values),
-                            attributes, na_replacement, values.data());
-      binner.Index(absl::MakeConstSpan(values.data(), num_values),
-                   absl::MakeSpan(bin_idxs.data(), num_values));
+  std::array<float, kHistogramBinningChunk> values;
+  std::array<int32_t, kHistogramBinningChunk> bin_idxs;
+  for (size_t begin = 0; begin < selected_examples.size();
+       begin += kHistogramBinningChunk) {
+    const size_t num_values =
+        std::min(kHistogramBinningChunk, selected_examples.size() - begin);
+    GatherHistogramValues(selected_examples.subspan(begin, num_values),
+                          attributes, na_replacement, values.data());
+    if (use_equal_width_fast_path) {
       for (size_t i = 0; i < num_values; i++) {
-        if (bin_idxs[i] < 0) {
-          continue;
-        }
-        const auto example_idx = selected_examples[begin + i];
-        auto& split = candidate_splits[bin_idxs[i]];
-        split.num_positive_examples_without_weights++;
-        split.pos_label_distribution.Add(
-            labels[example_idx], weights.empty() ? 1.f : weights[example_idx]);
-      }
-    }
-  } else {
-    for (const auto example_idx : selected_examples) {
-      const int32_t label = labels[example_idx];
-      const float weight = weights.empty() ? 1.f : weights[example_idx];
-      float attribute = attributes[example_idx];
-      if (std::isnan(attribute)) {
-        attribute = na_replacement;
-      }
-      const int idx =
-          EqualWidthThresholdIndex(attribute, min_value, max_value,
-                                   static_cast<int>(candidate_splits.size()));
-
-      // Matches the original behavior when upper_bound(...) == begin()
-      if (idx < 0) {
-        continue;
-      }
-
-      auto& it_split = candidate_splits[idx];
+        bin_idxs[i] =
+            EqualWidthThresholdIndex(values[i], min_value, max_value,
+                                     static_cast<int>(candidate_splits.size()));
 
 // Check fast binning choice against std::upper_bound()
 #ifndef NDEBUG
-      auto it_ref = std::upper_bound(
-          candidate_splits.begin(), candidate_splits.end(), attribute,
-          [](float a, const CandidateSplit& b) { return a < b.threshold; });
+        if (bin_idxs[i] < 0) {
+          continue;
+        }
+        auto it_ref = std::upper_bound(
+            candidate_splits.begin(), candidate_splits.end(), values[i],
+            [](float a, const CandidateSplit& b) { return a < b.threshold; });
 
-      int idx_ref = (it_ref == candidate_splits.begin())
-                        ? -1
-                        : static_cast<int>(std::distance(
-                              candidate_splits.begin(), --it_ref));
-      DCHECK_EQ(idx, idx_ref)
-          << "Fast equal-width binning disagrees with std::upper_bound at "
-          << idx;
+        int idx_ref = (it_ref == candidate_splits.begin())
+                          ? -1
+                          : static_cast<int>(std::distance(
+                                candidate_splits.begin(), --it_ref));
+        DCHECK_EQ(bin_idxs[i], idx_ref)
+            << "Fast equal-width binning disagrees with std::upper_bound at "
+            << bin_idxs[i];
 #endif
-
-      it_split.num_positive_examples_without_weights++;
-      it_split.pos_label_distribution.Add(label, weight);
+      }
+    } else {
+      binner.Index(absl::MakeConstSpan(values.data(), num_values),
+                   absl::MakeSpan(bin_idxs.data(), num_values));
+    }
+    for (size_t i = 0; i < num_values; i++) {
+      if (bin_idxs[i] < 0) {
+        continue;
+      }
+      const auto example_idx = selected_examples[begin + i];
+      auto& split = candidate_splits[bin_idxs[i]];
+      split.num_positive_examples_without_weights++;
+      split.pos_label_distribution.Add(
+          labels[example_idx], weights.empty() ? 1.f : weights[example_idx]);
     }
   }
 
