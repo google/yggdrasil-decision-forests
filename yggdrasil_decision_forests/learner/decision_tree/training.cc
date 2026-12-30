@@ -2487,8 +2487,14 @@ FindSplitLabelRegressionFeatureNumericalHistogram(
     candidate_split.threshold = bins[split_idx];
   }
 
+  const bool use_equal_width_fast_path =
+      (dt_config.numerical_split().type() ==
+       proto::NumericalSplit::HISTOGRAM_EQUAL_WIDTH);
+  // Unused on the equal-width path.
+  const internal::HistogramBinner binner(
+      use_equal_width_fast_path ? absl::Span<const float>() : bins);
+
   // Compute the split score of each threshold.
-  const internal::HistogramBinner binner(bins);
   std::array<float, kHistogramBinningChunk> values;
   std::array<int32_t, kHistogramBinningChunk> bin_idxs;
   for (size_t begin = 0; begin < selected_examples.size();
@@ -2497,8 +2503,28 @@ FindSplitLabelRegressionFeatureNumericalHistogram(
         std::min(kHistogramBinningChunk, selected_examples.size() - begin);
     GatherHistogramValues(selected_examples.subspan(begin, num_values),
                           attributes, na_replacement, values.data());
-    binner.Index(absl::MakeConstSpan(values.data(), num_values),
-                 absl::MakeSpan(bin_idxs.data(), num_values));
+    if (use_equal_width_fast_path) {
+      for (size_t i = 0; i < num_values; i++) {
+        bin_idxs[i] =
+            EqualWidthThresholdIndex(values[i], min_value, max_value,
+                                     static_cast<int>(candidate_splits.size()));
+
+// Check fast binning choice against std::upper_bound()
+#ifndef NDEBUG
+        if (bin_idxs[i] < 0) {
+          continue;
+        }
+        const auto it_ref =
+            std::upper_bound(bins.begin(), bins.end(), values[i]);
+        DCHECK_EQ(bin_idxs[i], static_cast<int>(it_ref - bins.begin()) - 1)
+            << "Fast equal-width binning disagrees with std::upper_bound at "
+            << bin_idxs[i];
+#endif
+      }
+    } else {
+      binner.Index(absl::MakeConstSpan(values.data(), num_values),
+                   absl::MakeSpan(bin_idxs.data(), num_values));
+    }
     for (size_t i = 0; i < num_values; i++) {
       if (bin_idxs[i] < 0) {
         continue;
