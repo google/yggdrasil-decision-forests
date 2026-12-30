@@ -24,14 +24,16 @@
 namespace yggdrasil_decision_forests::model::decision_tree::internal {
 
 // Maps values to histogram bins: the index of the last threshold <= value, or
-// -1 if none. Same result as std::upper_bound(thresholds, value) - begin - 1.
-// Two-level SIMD search (Highway dynamic dispatch), scalar fallback otherwise.
+// -1 if none.
 class HistogramBinner {
  public:
-  // Lane cap: larger vectors (e.g. wide SVE) would only grow the tables.
+  // Maximum number of vector lanes used by the SIMD search.
   static constexpr size_t kMaxLanes = 16;
-  // The group maxima table spans at most this many vectors.
+  // Maximum number of vectors in the group maxima table.
   static constexpr size_t kMaxCoarseVectors = 4;
+  // Maximum number of thresholds handled by the SIMD search.
+  static constexpr size_t kMaxThresholds =
+      kMaxCoarseVectors * kMaxLanes * kMaxLanes;
 
   // `sorted_thresholds` must be sorted ascending and outlive the binner.
   explicit HistogramBinner(absl::Span<const float> sorted_thresholds);
@@ -50,9 +52,8 @@ class HistogramBinner {
   size_t num_lanes_ = 0;  // 0 = scalar fallback.
   size_t num_groups_ = 0;
   size_t num_coarse_vectors_ = 0;
-  // Thresholds padded with +inf to num_groups_ * num_lanes_. Inline (no heap
-  // allocation per split search), only the used prefix is written.
-  alignas(64) float padded_thresholds_[kMaxCoarseVectors * kMaxLanes * kMaxLanes];
+  // Thresholds padded with +inf to num_groups_ * num_lanes_.
+  alignas(64) float padded_thresholds_[kMaxThresholds];
   // Last real threshold of each group, padded with +inf.
   alignas(64) float group_maxima_[kMaxCoarseVectors * kMaxLanes];
 };

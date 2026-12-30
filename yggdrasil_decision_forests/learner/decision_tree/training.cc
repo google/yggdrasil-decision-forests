@@ -2484,12 +2484,12 @@ FindSplitLabelRegressionFeatureNumericalHistogram(
     if (idx < 0) {
       continue;
     }
-    auto* it_split = &candidate_splits[idx];
-    it_split->num_positive_examples_without_weights++;
+    auto& it_split = candidate_splits[idx];
+    it_split.num_positive_examples_without_weights++;
     if constexpr (weighted) {
-      it_split->pos_label_dist.Add(label, weights[example_idx]);
+      it_split.pos_label_dist.Add(label, weights[example_idx]);
     } else {
-      it_split->pos_label_dist.Add(label);
+      it_split.pos_label_dist.Add(label);
     }
   }
 

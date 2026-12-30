@@ -39,9 +39,7 @@ using DF = hn::CappedTag<float, HistogramBinner::kMaxLanes>;
 
 size_t NumLanes() { return hn::Lanes(DF()); }
 
-// Count of thresholds <= value, minus 1. A vector holds L - CountTrue(x < thr)
-// of them. Lt (not Ge) keeps std::upper_bound's NaN behavior. The +inf padding
-// never counts for finite values.
+// Count of thresholds <= value, minus 1.
 int32_t BinIndex(const float* HWY_RESTRICT padded_thresholds,
                  const float* HWY_RESTRICT group_maxima,
                  const size_t num_coarse_vectors, const size_t num_groups,
@@ -51,11 +49,13 @@ int32_t BinIndex(const float* HWY_RESTRICT padded_thresholds,
   const auto x = hn::Set(d, value);
   // Number of groups whose thresholds are all <= x.
   size_t group = 0;
-  for (size_t c = 0; c < num_coarse_vectors; ++c) {
-    group += num_lanes - hn::CountTrue(d, hn::Lt(x, hn::LoadU(d, group_maxima +
-                                                             c * num_lanes)));
+  for (size_t coarse_idx = 0; coarse_idx < num_coarse_vectors; coarse_idx++) {
+    const auto maxima = hn::LoadU(d, group_maxima + coarse_idx * num_lanes);
+    group += num_lanes - hn::CountTrue(d, hn::Lt(x, maxima));
   }
-  if (group >= num_groups) return static_cast<int32_t>(num_thresholds) - 1;
+  if (group >= num_groups) {
+    return static_cast<int32_t>(num_thresholds) - 1;
+  }
   const size_t offset = group * num_lanes;
   const size_t count =
       offset + num_lanes -
@@ -76,18 +76,24 @@ HWY_EXPORT(BinIndex);
 HistogramBinner::HistogramBinner(absl::Span<const float> sorted_thresholds)
     : thresholds_(sorted_thresholds) {
   const size_t num_lanes = HWY_DYNAMIC_DISPATCH(NumLanes)();
-  const size_t n = thresholds_.size();
-  if (num_lanes < 4 || n == 0) return;  // No SIMD gain on 1-2 lane targets.
-  const size_t num_groups = (n + num_lanes - 1) / num_lanes;
+  const size_t num_thresholds = thresholds_.size();
+  // Scalar fallback on 1-2 lane targets.
+  if (num_lanes < 4 || num_thresholds == 0) {
+    return;
+  }
+  const size_t num_groups = (num_thresholds + num_lanes - 1) / num_lanes;
   const size_t num_coarse_vectors = (num_groups + num_lanes - 1) / num_lanes;
-  if (num_coarse_vectors > kMaxCoarseVectors) return;
+  if (num_coarse_vectors > kMaxCoarseVectors) {
+    return;
+  }
 
   constexpr float kInf = std::numeric_limits<float>::infinity();
   std::copy(thresholds_.begin(), thresholds_.end(), padded_thresholds_);
-  std::fill(padded_thresholds_ + n, padded_thresholds_ + num_groups * num_lanes,
-            kInf);
-  for (size_t g = 0; g < num_groups; ++g) {
-    group_maxima_[g] = thresholds_[std::min((g + 1) * num_lanes, n) - 1];
+  std::fill(padded_thresholds_ + num_thresholds,
+            padded_thresholds_ + num_groups * num_lanes, kInf);
+  for (size_t group_idx = 0; group_idx < num_groups; group_idx++) {
+    group_maxima_[group_idx] =
+        thresholds_[std::min((group_idx + 1) * num_lanes, num_thresholds) - 1];
   }
   std::fill(group_maxima_ + num_groups,
             group_maxima_ + num_coarse_vectors * num_lanes, kInf);
@@ -103,7 +109,9 @@ int32_t HistogramBinner::ScalarIndex(const float value) const {
 }
 
 int32_t HistogramBinner::Index(const float value) const {
-  if (!simd()) return ScalarIndex(value);
+  if (!simd()) {
+    return ScalarIndex(value);
+  }
   const int32_t idx = HWY_DYNAMIC_DISPATCH(BinIndex)(
       padded_thresholds_, group_maxima_, num_coarse_vectors_, num_groups_,
       thresholds_.size(), value);
