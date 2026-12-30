@@ -1999,8 +1999,9 @@ static inline int EqualWidthThresholdIndex(const float attribute,
   const float x = (attribute - min_value) / width - 0.5f;
   int idx = static_cast<int>(floorf(x));
 
-  // Clamp to the nominal range (with "below first threshold" as -1)
-  if (idx < 0) return -1;
+  // Clamp to the nominal range. The correction below returns -1 for values
+  // below the first threshold.
+  if (idx < 0) idx = 0;
   if (idx >= num_splits) idx = num_splits - 1;
 
   // Sometimes above is off-by-one vs. std::upper_bound due to floating point
