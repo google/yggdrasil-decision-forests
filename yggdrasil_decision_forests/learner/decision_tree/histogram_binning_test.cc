@@ -22,9 +22,7 @@
 #include <random>
 #include <vector>
 
-#include "gmock/gmock.h"
 #include "gtest/gtest.h"
-#include "absl/types/span.h"
 #include "hwy/targets.h"
 
 namespace yggdrasil_decision_forests::model::decision_tree::internal {
@@ -62,10 +60,8 @@ void CheckAllTargets(const std::vector<float>& thresholds,
   for (const int64_t target : hwy::SupportedAndGeneratedTargets()) {
     hwy::SetSupportedTargetsForTest(target);
     const HistogramBinner binner(thresholds);
-    std::vector<int32_t> got(values.size());
-    binner.Index(values, absl::MakeSpan(got));
     for (size_t i = 0; i < values.size(); ++i) {
-      ASSERT_EQ(got[i], ReferenceIndex(thresholds, values[i]))
+      ASSERT_EQ(binner.Index(values[i]), ReferenceIndex(thresholds, values[i]))
           << "target=" << hwy::TargetName(target)
           << " num_thresholds=" << thresholds.size() << " x=" << values[i];
     }
@@ -110,10 +106,8 @@ TEST(HistogramBinner, Empty) {
   const std::vector<float> thresholds;
   const HistogramBinner binner(thresholds);
   EXPECT_FALSE(binner.simd());
-  const std::vector<float> values = {0.f, 1.f};
-  std::vector<int32_t> got(values.size());
-  binner.Index(values, absl::MakeSpan(got));
-  EXPECT_THAT(got, testing::ElementsAre(-1, -1));
+  EXPECT_EQ(binner.Index(0.f), -1);
+  EXPECT_EQ(binner.Index(1.f), -1);
 }
 
 }  // namespace
