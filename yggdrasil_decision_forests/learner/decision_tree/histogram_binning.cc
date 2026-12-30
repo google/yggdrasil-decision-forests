@@ -39,28 +39,32 @@ using DF = hn::CappedTag<float, HistogramBinner::kMaxLanes>;
 
 size_t NumLanes() { return hn::Lanes(DF()); }
 
-// Count of thresholds <= value, minus 1.
-int32_t BinIndex(const float* HWY_RESTRICT padded_thresholds,
-                 const float* HWY_RESTRICT group_maxima,
-                 const size_t num_coarse_vectors, const size_t num_groups,
-                 const size_t num_thresholds, const float value) {
+// bin_idxs[i] = count of thresholds <= values[i], minus 1.
+void BinIndices(const float* HWY_RESTRICT padded_thresholds,
+                const float* HWY_RESTRICT group_maxima,
+                const size_t num_coarse_vectors, const size_t num_groups,
+                const size_t num_thresholds, const float* HWY_RESTRICT values,
+                const size_t num_values, int32_t* HWY_RESTRICT bin_idxs) {
   const DF d;
   const size_t num_lanes = hn::Lanes(d);
-  const auto x = hn::Set(d, value);
-  // Number of groups whose thresholds are all <= x.
-  size_t group = 0;
-  for (size_t coarse_idx = 0; coarse_idx < num_coarse_vectors; coarse_idx++) {
-    const auto maxima = hn::LoadU(d, group_maxima + coarse_idx * num_lanes);
-    group += num_lanes - hn::CountTrue(d, hn::Lt(x, maxima));
+  for (size_t i = 0; i < num_values; i++) {
+    const auto x = hn::Set(d, values[i]);
+    // Number of groups whose thresholds are all <= x.
+    size_t group = 0;
+    for (size_t coarse_idx = 0; coarse_idx < num_coarse_vectors; coarse_idx++) {
+      const auto maxima = hn::LoadU(d, group_maxima + coarse_idx * num_lanes);
+      group += num_lanes - hn::CountTrue(d, hn::Lt(x, maxima));
+    }
+    if (group >= num_groups) {
+      bin_idxs[i] = static_cast<int32_t>(num_thresholds) - 1;
+      continue;
+    }
+    const size_t offset = group * num_lanes;
+    const size_t count =
+        offset + num_lanes -
+        hn::CountTrue(d, hn::Lt(x, hn::LoadU(d, padded_thresholds + offset)));
+    bin_idxs[i] = static_cast<int32_t>(std::min(count, num_thresholds)) - 1;
   }
-  if (group >= num_groups) {
-    return static_cast<int32_t>(num_thresholds) - 1;
-  }
-  const size_t offset = group * num_lanes;
-  const size_t count =
-      offset + num_lanes -
-      hn::CountTrue(d, hn::Lt(x, hn::LoadU(d, padded_thresholds + offset)));
-  return static_cast<int32_t>(std::min(count, num_thresholds)) - 1;
 }
 
 }  // namespace HWY_NAMESPACE
@@ -71,7 +75,7 @@ HWY_AFTER_NAMESPACE();
 namespace yggdrasil_decision_forests::model::decision_tree::internal {
 
 HWY_EXPORT(NumLanes);
-HWY_EXPORT(BinIndex);
+HWY_EXPORT(BinIndices);
 
 HistogramBinner::HistogramBinner(absl::Span<const float> sorted_thresholds)
     : thresholds_(sorted_thresholds) {
@@ -108,16 +112,24 @@ int32_t HistogramBinner::ScalarIndex(const float value) const {
   return static_cast<int32_t>(it - thresholds_.begin()) - 1;
 }
 
-int32_t HistogramBinner::Index(const float value) const {
+void HistogramBinner::Index(absl::Span<const float> values,
+                            absl::Span<int32_t> bin_idxs) const {
+  DCHECK_EQ(values.size(), bin_idxs.size());
   if (!simd()) {
-    return ScalarIndex(value);
+    for (size_t i = 0; i < values.size(); i++) {
+      bin_idxs[i] = ScalarIndex(values[i]);
+    }
+    return;
   }
-  const int32_t idx = HWY_DYNAMIC_DISPATCH(BinIndex)(
-      padded_thresholds_, group_maxima_, num_coarse_vectors_, num_groups_,
-      thresholds_.size(), value);
-  DCHECK_EQ(idx, ScalarIndex(value))
-      << "SIMD binning disagrees with std::upper_bound for " << value;
-  return idx;
+  HWY_DYNAMIC_DISPATCH(BinIndices)
+  (padded_thresholds_, group_maxima_, num_coarse_vectors_, num_groups_,
+   thresholds_.size(), values.data(), values.size(), bin_idxs.data());
+#ifndef NDEBUG
+  for (size_t i = 0; i < values.size(); i++) {
+    DCHECK_EQ(bin_idxs[i], ScalarIndex(values[i]))
+        << "SIMD binning disagrees with std::upper_bound for " << values[i];
+  }
+#endif
 }
 
 }  // namespace yggdrasil_decision_forests::model::decision_tree::internal

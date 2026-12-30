@@ -21,6 +21,8 @@
 #include <limits>
 #include <vector>
 
+#include "absl/types/span.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "hwy/targets.h"
 
@@ -57,10 +59,12 @@ void CheckAllTargets(const std::vector<float>& thresholds) {
   for (const int64_t target : hwy::SupportedAndGeneratedTargets()) {
     hwy::SetSupportedTargetsForTest(target);
     const HistogramBinner binner(thresholds);
-    for (const float value : values) {
-      ASSERT_EQ(binner.Index(value), ReferenceIndex(thresholds, value))
+    std::vector<int32_t> bin_idxs(values.size());
+    binner.Index(values, absl::MakeSpan(bin_idxs));
+    for (size_t i = 0; i < values.size(); i++) {
+      ASSERT_EQ(bin_idxs[i], ReferenceIndex(thresholds, values[i]))
           << "target=" << hwy::TargetName(target)
-          << " num_thresholds=" << thresholds.size() << " value=" << value;
+          << " num_thresholds=" << thresholds.size() << " value=" << values[i];
     }
   }
   hwy::SetSupportedTargetsForTest(0);
@@ -103,8 +107,10 @@ TEST(HistogramBinner, Empty) {
   const std::vector<float> thresholds;
   const HistogramBinner binner(thresholds);
   EXPECT_FALSE(binner.simd());
-  EXPECT_EQ(binner.Index(0.f), -1);
-  EXPECT_EQ(binner.Index(1.f), -1);
+  const std::vector<float> values = {0.f, 1.f};
+  std::vector<int32_t> bin_idxs(values.size());
+  binner.Index(values, absl::MakeSpan(bin_idxs));
+  EXPECT_THAT(bin_idxs, testing::ElementsAre(-1, -1));
 }
 
 }  // namespace

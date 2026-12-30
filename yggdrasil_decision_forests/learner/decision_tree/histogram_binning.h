@@ -38,8 +38,9 @@ class HistogramBinner {
   // `sorted_thresholds` must be sorted ascending and outlive the binner.
   explicit HistogramBinner(absl::Span<const float> sorted_thresholds);
 
-  // Bin of `value`.
-  int32_t Index(float value) const;
+  // bin_idxs[i] = bin of values[i]. Both spans have the same size.
+  void Index(absl::Span<const float> values,
+             absl::Span<int32_t> bin_idxs) const;
 
   // Reference implementation (std::upper_bound).
   int32_t ScalarIndex(float value) const;
