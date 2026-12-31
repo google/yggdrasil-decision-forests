@@ -215,6 +215,10 @@ class TreeBuilder {
   absl::StatusOr<NodeRemapping> ApplySplitToTree(
       const SplitPerOpenNode& splits);
 
+  // Finalizes all remaining open nodes as leaves (e.g., after reaching
+  // max_depth).
+  void FinalizeOpenNodesAsLeaves();
+
   // Creates a remapping of example->node that will close all the open nodes.
   //
   // Note that this function has not impact on the tree being build.

@@ -74,13 +74,20 @@ CreateAccumulatorInitializerList(
 }
 
 // Creates a bitmap indicating that a node is a "target node" i.e. that the
-// "feature" is a candidate feature for this node.
+// "feature" is a candidate feature for this node and the node has enough
+// examples to be split.
 std::vector<bool> BuildTargetNodeMap(
-    const std::vector<std::vector<int>>& features_per_open_node,
-    const FeatureIndex feature) {
-  std::vector<bool> is_target_node(features_per_open_node.size());
-  for (int node_idx = 0; node_idx < features_per_open_node.size(); node_idx++) {
-    const auto& node_features = features_per_open_node[node_idx];
+    const FindBestSplitsCommonArgs& common, const FeatureIndex feature,
+    const int min_examples_per_node) {
+  std::vector<bool> is_target_node(common.features_per_open_node.size());
+  for (int node_idx = 0; node_idx < common.features_per_open_node.size();
+       node_idx++) {
+    if (common.label_stats_per_open_node[node_idx].num_examples() <
+        min_examples_per_node) {
+      is_target_node[node_idx] = false;
+      continue;
+    }
+    const auto& node_features = common.features_per_open_node[node_idx];
     is_target_node[node_idx] =
         std::find(node_features.begin(), node_features.end(), feature) !=
         node_features.end();
@@ -338,7 +345,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeature(
     int num_theads) const {
   // Compute the set of target nodes.
   const auto is_target_node =
-      BuildTargetNodeMap(common.features_per_open_node, feature);
+      BuildTargetNodeMap(common, feature, dt_config_.min_examples());
 
   const auto column_spec = common.dataspec.columns(feature);
 
@@ -353,6 +360,11 @@ absl::Status TreeBuilder::FindBestSplitsWithFeature(
     return absl::InvalidArgumentError(
         "Non-exact numerical splits not implemented. Force exact splits (i.e. "
         "numerical_split=EXACT) or disable distributed training.");
+  }
+
+  if (std::none_of(is_target_node.begin(), is_target_node.end(),
+                   [](const bool is_target) { return is_target; })) {
+    return absl::OkStatus();
   }
 
   switch (column_spec.type()) {
@@ -390,6 +402,8 @@ absl::Status TreeBuilder::FindBestSplitsWithFeature(
 absl::Status TreeBuilder::FindBestSplitsWithFeatureSortedNumerical(
     const FindBestSplitsCommonArgs& common, FeatureIndex feature,
     const std::vector<bool>& is_target_node) const {
+  const int min_num_obs =
+      dt_config_.in_split_min_examples_check() ? dt_config_.min_examples() : 1;
   switch (config_.task()) {
     case model::proto::CLASSIFICATION: {
       if (label_accessor_type_ != LabelAccessorType::kAutomatic) {
@@ -403,8 +417,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureSortedNumerical(
               common, &AbstractLabelAccessor::
                           CreateClassificationAccumulatorInitializer));
       return TemplatedFindBestSplitsWithSortedNumericalFeature<>(
-          common, feature, is_target_node, filler, initializers,
-          dt_config_.min_examples());
+          common, feature, is_target_node, filler, initializers, min_num_obs);
     }
 
     case model::proto::REGRESSION: {
@@ -419,7 +432,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureSortedNumerical(
                               CreateRegressionAccumulatorInitializer));
           return TemplatedFindBestSplitsWithSortedNumericalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              min_num_obs);
         }
 
         case LabelAccessorType::kNumericalWithHessian: {
@@ -434,7 +447,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureSortedNumerical(
                       CreateRegressionWithHessianAccumulatorInitializer));
           return TemplatedFindBestSplitsWithSortedNumericalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              min_num_obs);
         }
 
         default:
@@ -454,6 +467,8 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureSortedNumerical(
 absl::Status TreeBuilder::FindBestSplitsWithFeatureDiscretizedNumerical(
     const FindBestSplitsCommonArgs& common, FeatureIndex feature,
     const std::vector<bool>& is_target_node, int num_threads) const {
+  const int min_num_obs =
+      dt_config_.in_split_min_examples_check() ? dt_config_.min_examples() : 1;
   switch (config_.task()) {
     case model::proto::CLASSIFICATION: {
       if (label_accessor_type_ != LabelAccessorType::kAutomatic) {
@@ -467,8 +482,8 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureDiscretizedNumerical(
               common, &AbstractLabelAccessor::
                           CreateClassificationAccumulatorInitializer));
       return TemplatedFindBestSplitsWithDiscretizedNumericalFeatureMultiThreading<>(
-          common, feature, is_target_node, filler, initializers,
-          dt_config_.min_examples(), num_threads);
+          common, feature, is_target_node, filler, initializers, min_num_obs,
+          num_threads);
     }
 
     case model::proto::REGRESSION: {
@@ -483,7 +498,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureDiscretizedNumerical(
                               CreateRegressionAccumulatorInitializer));
           return TemplatedFindBestSplitsWithDiscretizedNumericalFeatureMultiThreading<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples(), num_threads);
+              min_num_obs, num_threads);
         }
 
         case LabelAccessorType::kNumericalWithHessian: {
@@ -498,7 +513,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureDiscretizedNumerical(
                       CreateRegressionWithHessianAccumulatorInitializer));
           return TemplatedFindBestSplitsWithDiscretizedNumericalFeatureMultiThreading<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples(), num_threads);
+              min_num_obs, num_threads);
         }
 
         default:
@@ -531,6 +546,9 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
         "disable distributed training.");
   }
 
+  const int min_num_obs =
+      dt_config_.in_split_min_examples_check() ? dt_config_.min_examples() : 1;
+
   switch (config_.task()) {
     case model::proto::CLASSIFICATION: {
       if (label_accessor_type_ != LabelAccessorType::kAutomatic) {
@@ -544,8 +562,8 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
               common, &AbstractLabelAccessor::
                           CreateClassificationAccumulatorInitializer));
       return TemplatedFindBestSplitsWithClassificationAndCategoricalFeature<>(
-          common, feature, is_target_node, filler, initializers,
-          dt_config_.min_examples(), dt_config_.categorical());
+          common, feature, is_target_node, filler, initializers, min_num_obs,
+          dt_config_.categorical());
     }
 
     case model::proto::REGRESSION: {
@@ -560,7 +578,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
                               CreateRegressionAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndCategoricalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples(), dt_config_.categorical());
+              min_num_obs, dt_config_.categorical());
         }
 
         case LabelAccessorType::kNumericalWithHessian: {
@@ -575,7 +593,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
                       CreateRegressionWithHessianAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndCategoricalFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples(), dt_config_.categorical());
+              min_num_obs, dt_config_.categorical());
         }
 
         default:
@@ -595,6 +613,8 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureCategorical(
 absl::Status TreeBuilder::FindBestSplitsWithFeatureBoolean(
     const FindBestSplitsCommonArgs& common, FeatureIndex feature,
     const std::vector<bool>& is_target_node) const {
+  const int min_num_obs =
+      dt_config_.in_split_min_examples_check() ? dt_config_.min_examples() : 1;
   switch (config_.task()) {
     case model::proto::CLASSIFICATION: {
       if (label_accessor_type_ != LabelAccessorType::kAutomatic) {
@@ -608,8 +628,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureBoolean(
               common, &AbstractLabelAccessor::
                           CreateClassificationAccumulatorInitializer));
       return TemplatedFindBestSplitsWithClassificationAndBooleanFeature<>(
-          common, feature, is_target_node, filler, initializers,
-          dt_config_.min_examples());
+          common, feature, is_target_node, filler, initializers, min_num_obs);
     }
 
     case model::proto::REGRESSION: {
@@ -624,7 +643,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureBoolean(
                               CreateRegressionAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndBooleanFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              min_num_obs);
         }
 
         case LabelAccessorType::kNumericalWithHessian: {
@@ -639,7 +658,7 @@ absl::Status TreeBuilder::FindBestSplitsWithFeatureBoolean(
                       CreateRegressionWithHessianAccumulatorInitializer));
           return TemplatedFindBestSplitsWithRegressionAndBooleanFeature<>(
               common, feature, is_target_node, filler, initializers,
-              dt_config_.min_examples());
+              min_num_obs);
         }
 
         default:
@@ -782,11 +801,12 @@ absl::StatusOr<NodeRemapping> TreeBuilder::ApplySplitToTree(
           set_leaf_functor_(splits[split_idx].label_statistics[1],
                             node.mutable_pos_child()->mutable_node()));
 
-      node.FinalizeAsNonLeaf(true, true);
+      node.FinalizeAsNonLeaf(dt_config_.keep_non_leaf_label_distribution(),
+                             dt_config_.store_detailed_label_distribution());
     } else {
       // Turning the node into a leaf.
       remapping.mapping[split_idx] = {kClosedNode, kClosedNode};
-      node.FinalizeAsLeaf(true);
+      node.FinalizeAsLeaf(dt_config_.store_detailed_label_distribution());
     }
   }
 
@@ -796,6 +816,12 @@ absl::StatusOr<NodeRemapping> TreeBuilder::ApplySplitToTree(
   open_nodes_ = new_open_nodes;
   remapping.num_dst_nodes = new_open_nodes.size();
   return remapping;
+}
+
+void TreeBuilder::FinalizeOpenNodesAsLeaves() {
+  for (auto* node : open_nodes_) {
+    node->FinalizeAsLeaf(dt_config_.store_detailed_label_distribution());
+  }
 }
 
 absl::Status TreeBuilder::SetRootValue(
