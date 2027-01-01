@@ -7,6 +7,9 @@ Changelog under `yggdrasil_decision_forests/port/python/CHANGELOG.md`.
 
 ### Fix
 
+-   Stop testing one extra valid attribute per split in the single-threaded
+    split search. This can change trees trained with the same seed, including
+    random forests trained with default settings.
 -   Fix checkpointing and resumption for distributed GBT ranking models.
     `GetLabelStatistics` left `num_examples` unset for `RANKING`, writing empty
     prediction checkpoint shards and crashing workers on checkpoint restoration.

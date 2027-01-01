@@ -1405,7 +1405,7 @@ absl::StatusOr<bool> FindBestConditionSingleThreadManager(
   // Index of the next attribute to be tested in "candidate_attributes".
   int candidate_attribute_idx_in_candidate_list = 0;
 
-  while (remaining_attributes_to_test >= 0 &&
+  while (remaining_attributes_to_test > 0 &&
          candidate_attribute_idx_in_candidate_list <
              candidate_attributes.size()) {
     // Get the attribute data.

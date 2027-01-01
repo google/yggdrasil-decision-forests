@@ -15,6 +15,7 @@
 
 #include "yggdrasil_decision_forests/learner/decision_tree/training.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <numeric>
 #include <random>
@@ -280,6 +281,50 @@ INSTANTIATE_TEST_SUITE_P(
     [](const testing::TestParamInfo<TrainTree::ParamType>& info) {
       return info.param.name;
     });
+
+TEST(DecisionTreeTrainingTest, OneValidCandidatePerSplit) {
+  dataset::VerticalDataset dataset;
+  for (const auto* name : {"label", "perfect", "weak", "constant"}) {
+    ASSERT_OK(dataset.AddColumn(name, ColumnType::NUMERICAL).status());
+  }
+  ASSERT_OK(dataset.CreateColumnsFromDataspec());
+  for (int i = 0; i < 4; ++i) {
+    const auto* label = i < 2 ? "0" : "1";
+    dataset.AppendExample({{"label", label},
+                           {"perfect", label},
+                           {"weak", i < 3 ? "0" : "1"},
+                           {"constant", "0"}});
+  }
+
+  model::proto::TrainingConfig config;
+  config.set_task(model::proto::Task::REGRESSION);
+  proto::DecisionTreeTrainingConfig dt_config;
+  dt_config.set_num_candidate_attributes(1);
+  dt_config.set_min_examples(1);
+  dt_config.set_max_depth(2);
+  dt_config.mutable_internal()->set_sorting_strategy(
+      proto::DecisionTreeTrainingConfig::Internal::IN_NODE);
+  SetDefaultHyperParameters(&dt_config);
+
+  // With the same shuffle applied to every permutation, each valid feature
+  // comes first three times. The constant feature must not use up the budget.
+  std::vector<int> features = {1, 2, 3};
+  std::vector<int> roots;
+  do {
+    model::proto::TrainingConfigLinking config_link;
+    config_link.set_label(0);
+    for (int feature : features) {
+      config_link.add_features(feature);
+    }
+    utils::RandomEngine random(config.random_seed());
+    DecisionTree tree;
+    ASSERT_OK(DecisionTreeTrain(dataset, {0, 1, 2, 3}, config, config_link,
+                                dt_config, {}, {}, &random, &tree));
+    ASSERT_FALSE(tree.root().IsLeaf());
+    roots.push_back(tree.root().node().condition().attribute());
+  } while (std::next_permutation(features.begin(), features.end()));
+  EXPECT_THAT(roots, testing::UnorderedElementsAre(1, 1, 1, 2, 2, 2));
+}
 
 TEST(DecisionTreeTrainingTest, SetRegressionLabelDistributionWeighted) {
   ASSERT_OK_AND_ASSIGN(const dataset::VerticalDataset dataset,
