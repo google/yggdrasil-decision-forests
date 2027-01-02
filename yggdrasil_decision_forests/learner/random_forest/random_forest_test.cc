@@ -361,6 +361,8 @@ TEST_F(RandomForestOnAdult, EqualWidthHistogramNoWinnerTakeAll) {
 TEST_F(RandomForestOnAdult, NoWinnerTakeAllWithWeights) {
   auto* rf_config = train_config_.MutableExtension(
       random_forest::proto::random_forest_config);
+  // Keep the five candidates per split used to measure the expected accuracy.
+  rf_config->mutable_decision_tree()->set_num_candidate_attributes(5);
   rf_config->set_winner_take_all_inference(false);
   TrainAndEvaluateModel(/*numerical_weight_attribute=*/"age",
                         /*emulate_weight_with_duplication=*/true);
@@ -693,6 +695,8 @@ TEST_F(RandomForestOnAbalone, Base) {
 TEST_F(RandomForestOnAbalone, ExtremelyRandomizeTrees) {
   auto* rf_config = train_config_.MutableExtension(
       random_forest::proto::random_forest_config);
+  // Keep the four candidates per split used to measure the expected RMSE.
+  rf_config->mutable_decision_tree()->set_num_candidate_attributes(4);
   rf_config->set_bootstrap_training_dataset(false);
   rf_config->set_num_trees(1000);
   rf_config->mutable_decision_tree()->mutable_numerical_split()->set_type(
@@ -1405,6 +1409,10 @@ class RandomForestOnIris : public utils::TrainAndTestTester {
 };
 
 TEST_F(RandomForestOnIris, Base) {
+  // Keep the three candidates per split used to measure the expected accuracy.
+  train_config_.MutableExtension(random_forest::proto::random_forest_config)
+      ->mutable_decision_tree()
+      ->set_num_candidate_attributes(3);
   TrainAndEvaluateModel();
   EXPECT_NEAR(metric::Accuracy(evaluation_), 0.9466, 0.01);
   EXPECT_NEAR(metric::LogLoss(evaluation_), 0.1072, 0.04);
