@@ -739,6 +739,53 @@ TEST_F(AbaloneRegressionDataset,
   EXPECT_GT(splits.front().label_statistics[1].num_examples(), 0);
 }
 
+TEST_F(AdultClassificationDataset, DropNonLeafAndDetailedLabelDistribution) {
+  dt_config_.set_max_depth(3);
+  dt_config_.set_keep_non_leaf_label_distribution(false);
+  dt_config_.set_store_detailed_label_distribution(false);
+
+  utils::concurrency::ThreadPool thread_pool(2,
+                                             {.name_prefix = std::string("")});
+  ClassificationLabelAccessor label_accessor(
+      dataset_->categorical_labels(), dataset_->weights(), /*num_classes=*/3);
+  auto tree_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  decision_tree::proto::LabelStatistics label_stats;
+  ASSERT_OK(tree_builder->AggregateLabelStatistics(label_accessor, &label_stats,
+                                                   &thread_pool));
+  ASSERT_OK(tree_builder->SetRootValue(label_stats));
+  auto example_to_node = CreateExampleToNodeMap(dataset_->num_examples());
+
+  SplitPerOpenNode splits;
+  ASSERT_OK(tree_builder->FindBestSplits(
+      {{{0 /*age*/}}, example_to_node, data_spec_, label_accessor,
+       {label_stats}, /*has_multiple_node_idxs_=*/false, dataset_.get(),
+       &splits}));
+  ASSERT_EQ(NumValidSplits(splits), 1);
+
+  ASSERT_OK(tree_builder->ApplySplitToTree(splits).status());
+  tree_builder->FinalizeOpenNodesAsLeaves();
+  EXPECT_FALSE(tree_builder->tree().root().node().has_classifier());
+  EXPECT_FALSE(tree_builder->tree()
+                   .root()
+                   .neg_child()
+                   ->node()
+                   .classifier()
+                   .has_distribution());
+
+  // Unsplit node closed by ApplySplitToTree also drops detailed distribution.
+  auto unsplit_builder =
+      TreeBuilder::Create(config_, config_link_, dt_config_).value();
+  ASSERT_OK(unsplit_builder->SetRootValue(label_stats));
+  SplitPerOpenNode empty_splits(1);
+  ASSERT_OK_AND_ASSIGN(const auto remapping,
+                       unsplit_builder->ApplySplitToTree(empty_splits));
+  EXPECT_EQ(remapping.num_dst_nodes, 0);
+  EXPECT_TRUE(unsplit_builder->tree().root().IsLeaf());
+  EXPECT_FALSE(
+      unsplit_builder->tree().root().node().classifier().has_distribution());
+}
+
 }  // namespace
 }  // namespace distributed_decision_tree
 }  // namespace model

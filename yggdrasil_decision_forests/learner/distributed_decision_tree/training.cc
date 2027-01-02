@@ -782,11 +782,12 @@ absl::StatusOr<NodeRemapping> TreeBuilder::ApplySplitToTree(
           set_leaf_functor_(splits[split_idx].label_statistics[1],
                             node.mutable_pos_child()->mutable_node()));
 
-      node.FinalizeAsNonLeaf(true, true);
+      node.FinalizeAsNonLeaf(dt_config_.keep_non_leaf_label_distribution(),
+                             dt_config_.store_detailed_label_distribution());
     } else {
       // Turning the node into a leaf.
       remapping.mapping[split_idx] = {kClosedNode, kClosedNode};
-      node.FinalizeAsLeaf(true);
+      node.FinalizeAsLeaf(dt_config_.store_detailed_label_distribution());
     }
   }
 
@@ -796,6 +797,12 @@ absl::StatusOr<NodeRemapping> TreeBuilder::ApplySplitToTree(
   open_nodes_ = new_open_nodes;
   remapping.num_dst_nodes = new_open_nodes.size();
   return remapping;
+}
+
+void TreeBuilder::FinalizeOpenNodesAsLeaves() {
+  for (auto* node : open_nodes_) {
+    node->FinalizeAsLeaf(dt_config_.store_detailed_label_distribution());
+  }
 }
 
 absl::Status TreeBuilder::SetRootValue(
